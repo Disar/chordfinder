@@ -14,23 +14,26 @@ the release `.exe`.
 | `ui/graph.js` | Pure: `buildTree()` merges progressions into a prefix tree with lanes; `continuation()` picks "could continue" targets; `layout()` returns pixel geometry (`SIZES.full` / `SIZES.compact`); sticky root: `rootOffset()` + `rootPaths()` (app.js `stickRoot` on canvas scroll) |
 | `ui/midi.js` | Pure: `voiceChord`/`voiceSequence` (shared by synth and export), SMF writer, `asciiChord`, `midiFileName` |
 | `ui/horn.js` | Pure: sax view — `INSTRUMENTS` (transposition), `SAX_RANGE`, `REGISTERS`, `SCALES` (mode/pentatonics/blues), `chordLayer` (chord tones + chord-scale), `guideLine`, `hornView()`, `formatNote` (letters/Dutch/fixed do), `solfa` (movable do), `degreeLabel` |
-| `ui/guitar.js` | Pure: chord voicings (`OPEN_SHAPES` first, else a movable-shape search: `voicing`, `shapeText`, `baseFret`) and the guitar view: neck (`FRETTED` instruments, `fretboardView` with optional chord focus, `scaleRun`), `alternates` (≤ 6 shapes up the neck), `voiceLead`, `movement`, `scalePositions`, `shapeInPosition`; staff/tab notes (`WRITTEN` = +12, `positionTab`, `shapeTab`, `bassArpeggio`, `placeNote`) |
+| `ui/guitar.js` | Pure: chord voicings for guitar and ukulele (`OPEN_SHAPES` / `UKE_SHAPES` first, else a movable-shape search: `voicing`, `shapeText`, `baseFret`) and the guitar view: neck (`FRETTED` instruments, `fretboardView` with optional chord focus, `scaleRun`), `alternates` (≤ 6 shapes up the neck), `voiceLead`, `movement`, `scalePositions`, `shapeInPosition`; staff/tab notes (`WRITTEN` = +12, `positionTab`, `shapeTab`, `bassArpeggio`, `placeNote`) |
 | `ui/strum.js` | Pure: strumming patterns (`STRUMS`, one bar of 8/16 steps: D U x - 1–6), `STYLE_STRUM` (Auto per style), `strumBar` / `strumProgression` (timed events), `strumNotes` (for MIDI) |
+| `ui/ocarina.js` | Pure: ocarina models (`OC_MODELS`: 12-hole, 10-hole, 6-hole and 4-hole pendant) — range, registers, guide-line range, diagram (thumbs dashed below), chart; `ocFingerings(writtenMidi, model)` → `{ keys, half }`, `holesOf` |
+| `ui/recorder.js` | Pure: recorder holes (`REC_DIAGRAM`, double holes 6/7 as `R3a/b`, `R4a/b`, foot), `REC_MODELS` (baroque / German charts on a C recorder, C4–D6), `recFamily(fing)` (range, registers; F recorders `fing: 5`), `recFingerings(written, model, fing)` |
+| `ui/brass.js` | Pure: valve brass — `PARTIALS`, `VALVE_STEPS`, `brassFingerings(written)` (F♯3–C6), `partialOf`, `sameValves`, `BRASS_FAMILY`, `BRASS_DIAGRAM` |
+| `ui/whistle.js` | Pure: tin whistle — `WH_DIAGRAM`, `WH_HOLES`, `whistleFingerings(written)` (D-whistle chart, D4–C♯6), `WH_FAMILY` |
+| `ui/flute.js` | Pure: Boehm flute — `FL_KEYS`, `FL_DIAGRAM`, `parseWfg` (WFG notation → keys), `fluteFingerings(written, low)` (C4–C7), `fluteFamily(low)` |
+| `ui/clarinet.js` | Pure: Boehm clarinet — `CL_KEYS`, `CL_DIAGRAM`, `parseCl` (WFG notation → keys), `clarinetFingerings(written)` (E3–G6), `CL_FAMILY` |
 | `ui/fingering.js` | Pure: `KEYS` (ids + names), `LAYOUTS` (diagram geometry per layout: schematic / chart / body; `shapeBox` for tests), `fingeringsFor(writtenMidi)` (standard + common alternates) |
 | `ui/piano.js` | Pure: piano view — `PIANO_SIZES`, `keyboardView`, `scaleFingering` (thumb-group search), `scaleRun`, `colorChord` (extensions / altered from the chord-scale, avoid notes, chord symbol), `VOICINGS` + `voicingsFor`, `voiceLead`, `chordFingers`, `identifyChord` / `readInKey` (`TEMPLATES`) |
 | `ui/reharm.js` | Pure: `REHARMS`, `reharmonize()` (items with `len` in chord slots, `tag`, `why`), `reharmBeats`, `tokenFor` |
 | `ui/comp.js` | Pure: piano comping — `COMPS` (one bar of hits on voicing parts), `STYLE_COMP`, `compBar` / `compProgression` (events with `spread: 0`), `compNotes` |
-| `ui/pianoquiz.js` | Pure: piano drills (`PIANO_DRILLS` play / quality / inversion / read, `makePianoQuestion`, `playedRight`) |
 | `ui/pianoview.js` | DOM for the piano view (`initPiano(ctx)` gets app.js helpers), Web MIDI + computer-key input, play panel helpers (`panelVoicings`, `panelComp`, `miniKeys`) |
 | `ui/pitch.js`, `ui/mic.js`, `ui/mic-worklet.js` | Tuner: pure YIN pitch detection + note tracker; mic capture via AudioWorklet (nothing recorded); `startMic({ size })` sets the analysis block (2048; 4096 for bass, since the lowest pitch found is about rate / (size / 2)) |
-| `ui/quiz.js` | Pure: practice drills (`DRILLS`, `makeQuestion`, cadence, resolution, scoring) |
-| `ui/fretquiz.js` | Pure: guitar-view drills (`FRET_DRILLS` find/name, `FRET_LEVELS`, `makeFretQuestion`, `isFretRight`) and `nearestString` for the string tuner |
 | `ui/staff.js` | Pure: staff notation — `CLEFS`, `keySignature` (mode → parent signature), `accidentals` (carried per bar), `layoutStaff()` pixel geometry (notes with `stack: true` join the previous note's chord column; `col` = column x); app.js `staffSvg` / `tabStaffSvg` draw it; `layoutGrand()` = piano grand staff (columns of `{ rh, lh }` shared by both staves; pianoview.js `grandSvg`) |
 | `ui/audio.js` | Web Audio synth (uses `voiceChord` from midi.js); `playNote`/`playLine` for single notes, `playAlong` backing loop with count-in |
 | `ui/app.js` | DOM: side panel, SVG rendering, focus/hover, play panel, playback, MIDI drag, persisted state |
 | `ui/index.html`, `ui/style.css` | Markup and styles; colour tokens in `:root` |
 | `src/main.rs` | Window setup, Windows 11 title-bar colours (DWM), `drag_midi` command |
-| `tests/*.test.js` | `node --test` suites for theory, graph, MIDI, styles, horn (sax view), staff, fingering, guitar, strum, fretquiz, pitch, quiz and piano (fingering, voicings, reharm, comping, grand staff, recognition, drills) |
+| `tests/*.test.js` | `node --test` suites for theory, graph, MIDI, styles, horn (sax view), staff, fingering, guitar (incl. `nearestString` for the string tuner), strum, pitch and piano (fingering, voicings, reharm, comping, grand staff, recognition) |
 | `scripts/make-icon.js` | Renders `icons/icon.ico`, `icon.icns` (macOS, artwork inset to 824/1024), `icon.png`, Linux PNG sizes and `drag.png` with no deps |
 | `.github/workflows/build.yml` | CI: tests, then Windows (NSIS + portable zip), macOS universal `.dmg`, Linux AppImage/`.deb`; tag `vX.Y.Z` → draft release |
 
@@ -205,20 +208,14 @@ panel, every mode selectable, controls in the header (`#gbar`: instrument
 - Phase 1 (done): neck, scales, labels, instruments, left-handed, play
   scale. Phase 2 (done): progression on the neck. Phase 3 (done):
   positions. Phase 4 (done): staff + tab. Phase 5 (done): strumming.
-  Phase 6 (done, native mic untested): practice + string tuner. Later
+  Phase 6 (done, native mic untested): string tuner. Later
   options: alternate tunings; Play/MIDI using the guitar voicings when the
   play panel's Guitar toggle is on.
-- Practice (phase 6, `state.gPractice`, Explore | Practice in `#gbar`):
-  `renderFretQuiz` replaces the view. Drills: find (click the spot on the
-  asked string; `.ftarget` hit circles, frets 0–12, 13–17 shaded) and name
-  (a marked spot, answer with buttons or 1–9/0). Levels per drill in
-  `state.gLevels`: two low strings / all strings (naturals) / with ♯/♭.
-  Scores in `chordfinder:quiz` under `g<drill>:<instrument>:<level>`
-  (quiz.js `record`/`ready`). Space = next. "🎤 Tune strings" opens the mic
+- String tuner (phase 6): "🎤 Tune strings" in the play row opens the mic
   with its own handler (`gHeard`, `gTunerHtml` swapped in place each
-  frame); `update()` stops the mic when view, fretted instrument or
-  practice mode changes (`micReset`). Tested with an oscillator stream:
-  111 Hz → A string +16¢; bass 41.5 Hz → E string +12¢.
+  frame; the box sits left of the neck); `update()` stops the mic when the
+  view or fretted instrument changes (`micReset`). Tested with an
+  oscillator stream: 111 Hz → A string +16¢; bass 41.5 Hz → E string +12¢.
 
 - **Guitar diagrams** (play panel, `state.panel === 'guitar'`, Names | Guitar | Piano toggle in
   its header): one small chord box per chord (`chordBox` in app.js), chord
@@ -252,7 +249,7 @@ panel, every mode selectable, controls in the header (`#gbar`: instrument
 
 From this view on the app also targets advanced players (jazz harmony,
 voicings, reharmonisation). Same pattern as the other views: **Chords | Sax
-| Guitar | Piano**, controls in `#pbar` (Explore | Practice, keyboard size,
+| Guitar | Piano**, controls in `#pbar` (keyboard size,
 ⌨ Keys, 🎹 MIDI, Options ▾), scale chips shared (`state.hornScale`). The
 keyboard sits at the bottom of the view, full width (sticky `.keybox`; the
 view is a flex column) — the user asked for that.
@@ -283,12 +280,146 @@ view is a flex column) — the user asked for that.
 - Input: Web MIDI (`navigator.requestMIDIAccess`, untested with a real
   device / in WebView2) and computer keys (A W S E D … = C C♯ D …, Z / X
   octave); held notes are named with `identifyChord` + `readInKey`.
-- Practice (`state.pPractice`): drills in pianoquiz.js, scores in
-  `chordfinder:quiz` under `p<drill>:<level>`; Play-the-chord accepts any
-  inversion/octave (5th optional on 7ths; root optional on Extended).
 - Testing without the browser pane: headless Edge with
   `--remote-debugging-port` driven over the DevTools protocol (Node's
   built-in WebSocket) against `py -m http.server` on `ui/`.
+
+## View switch (instrument dropdown)
+
+Top bar: `Chords | <last instrument> | ▾`. The middle button returns to
+`state.lastInst` (kept in step by `update()` from the shown view), ▾ opens
+`#instMenu` with categories (`INST_GROUPS` in app.js: Keys / Strings /
+Woodwind; each entry = id, menu name, button name, state patch). Guitar and
+Bass both open the guitar view (`fretInst`), so the guitar view lost its own
+instrument select. Wind views: `HORN_VIEWS` maps view → state key of its
+instrument (`instrument` / `ocInstrument` / `recInstrument`); `famModel()`
+= ocarina type or recorder fingering. `<body data-view>` exists too, so
+don't use `closest('[data-view]')` for clicks. Keepsake list of candidate
+instruments: `docs/instruments.md`.
+
+## Ukulele (guitar view)
+
+`FRETTED` entry `ukulele`: G C E A with the high (re-entrant) G, strings
+in that order (`[67, 60, 64, 69]`), `written: 0` (staff at pitch, no 8
+under the clef), `chords: true` (strums shapes like the guitar;
+`isGuitar()` in app.js means "has chord shapes"). Voicing functions take
+an instrument id (`voicing(c, 'ukulele')`, `alternates`, `voiceLead`,
+`shapeInPosition`); every voicing carries `strings` + `written`, so
+`voicingMidi` / `shapeTab` need no id. Shapes: `UKE_SHAPES` (standard
+chart: maj/min/7/m7/maj7 in all 12 keys, some sus/6/power; tested note by
+note), else `ukeVoicings` (all four strings, no open strings, 5th optional
+on 4-note chords, root too on 5-note ones; no bass rule). Positions:
+`boxPositions` = a 4-fret box from each scale note on the C string (N notes
+per string doesn't work out of pitch order). Strum MIDI uses GM 24 (nylon). Low-G tuning: not
+yet.
+
+## Clarinet view
+
+Seventh wind family (`family: 'clarinet'`, `state.clInstrument`, dropdown
+Woodwind → Clarinet): B♭ (default), A, E♭ and bass clarinet (treble clef,
+written a 9th up). `ui/clarinet.js` keeps the WFG basic Boehm chart
+(cl_bas_1–3) in the site's text notation ("RT -23|1-B-G#") and parses it
+(`parseCl`; right-hand side keys are the digits before the last three
+finger slots). Registers: chalumeau incl. throat G–B♭ / clarion (register
+key, from B4) / altissimo (from C♯6) — three, since the register colours
+are `low` / `mid` / `high`. Tested: clarion B4–C6 = chalumeau fingering a
+12th lower + register key. Diagram: front view in the sax box (100 × 240).
+Voice: `setLead('clarinet')` (square wave, soft low-pass).
+
+## Mandolin (guitar view)
+
+`FRETTED` entry `mandolin`: G D A E (`[55, 62, 69, 76]`), `written: 0`,
+`chords: true`, `box: 6`. Shapes: `MANDO_SHAPES` (common open chords,
+tested against their chord tones; a 7th may drop the 5th), else the
+4-string search (`ukeVoicings(chord, strings, span)`, span 5 since
+mandolin frets are short). Positions: `boxPositions` with `inst.box` (uke
+3, mandolin 6: a 7-fret box reaches the next string's open note).
+
+## Flute view
+
+Sixth wind family (`family: 'flute'`, `state.flInstrument`, dropdown
+Woodwind → Flute): flute (C4–C7, C foot), piccolo (written D4 up, sounds
+8va; instrument `low: 62`), alto flute in G. `ui/flute.js` keeps the WFG
+basic chart in its own text notation ("T 123G#|1--Eb") and parses it
+(`parseWfg`, tested), so rows can be checked against the site directly.
+Diagram: side view, keys as circles and levers / trill / pinky keys as
+rects (`holeSvg` draws 4-number entries as rects). Voice: the ocarina lead
+(sine, breath, vibrato). Practice/quiz modes were removed from every view
+(Dec 2026) — don't add drills for new instruments; the mic (tuner, play it
+back) stays where it makes sense.
+
+## Tin whistle view
+
+Fifth wind family (`family: 'whistle'`, `state.whInstrument`, dropdown
+Woodwind → Tin whistle). Written as fingered on a D whistle: D whistle
+(written D4–C♯6, sounds 8va), C whistle (reads D-whistle notation, shift
+-10), low D (as written). `ui/whistle.js` from Wikipedia's article + its
+Commons chart (C♮ = ○●● ○○○, high D top hole open); other chromatics are
+half holes (per the article). Third-octave D left out (no source). Voice:
+the recorder lead.
+The wind views' layout CSS keys off `body.hornview` (set in `update()`),
+not a list of `data-view` values.
+
+## Valve brass view (trumpet)
+
+Fourth wind family (`family: 'brass'`, `state.view === 'brass'`,
+`state.brInstrument`; dropdown "Trumpet & valve brass" under Brass). One
+written treble-clef chart for B♭ trumpet, C trumpet, cornet, flugelhorn,
+E♭ alto horn and B♭ baritone/euphonium (treble clef, the Dutch
+fanfare/harmonie convention). `ui/brass.js`: `PARTIALS` (written C4 G4 C5
+E5 G5 B♭5 C6), `VALVE_STEPS`, standard chart F♯3–C6 + alternates (3 for
+1+2, 5th-partial notes on the G partial), slide tips for 1+3 / 1+2+3,
+`sameValves` (fingering panel: "Same valves: … your lips pick the note"),
+`BRASS_DIAGRAM` (side view, buttons press down; `valveSvg` in app.js).
+Tests check every fingering = a partial minus its valves. Wide diagrams
+(w > 150: ocarina, brass) get the `.oc` fingering box. Sound:
+`setLead('brass')` (sawtooth, opening low-pass).
+
+## Recorder view
+
+Third wind family (`family: 'recorder'`), same `#horn` view. Soprano C
+(written C4–D6, sounds 8va), alto F (read at pitch, F fingering = the C
+chart a 4th up via `fing: 5`, range F4–G6), tenor C. Fingerings from the
+Woodwind Fingering Guide basic charts (decoded from its hole images: the
+text column drops the half-covered double holes). Registers: thumb closed
+/ thumb off (C♯–D♯5) / thumb pinched (from E5; `half: ['T']`). Fingering
+(Options ▾, `state.recModel`): Baroque (default) | German (differs on F, F♯,
+G♯ only; tested). Diagram fits the sax box (100 × 240).
+Sound: `setLead('recorder')` (the ocarina voice, more harmonics, less
+vibrato), GM 74.
+
+## Ocarina view
+
+Requested as "the Ocarina of Time one": 12-hole transverse ("sweet potato")
+ocarina, the kind Zelda replicas are sold as (mostly Alto C, some Tenor C).
+It is the sax view with another instrument **family** (`family: 'ocarina'`
+in horn.js `INSTRUMENTS`; `FAMILIES` holds range, registers, guide-line
+range, `tonicFrom` (unused since the drills went) and default fingering note). `state.view === 'ocarina'`
+renders `#horn` via `renderHorn`; `hornInstId()` / `instKey()` pick
+`state.ocInstrument` vs `state.instrument`, so the two views keep their own
+instrument. Everything else (staff, strip, tuner, sheet, MIDI with
+GM 79) is shared.
+
+- Written = the fingered note as on an Alto C (sounds as written, so no
+  Written/Concert toggle or pitch tag there). Soprano C (−12), Alto G (+5),
+  Alto F (+7), Tenor C (+12), Bass C (+24, bass clef in concert).
+- Range written A4–F6. Registers: right hand (A–G, sub-holes below C),
+  left hand (G♯–C), thumbs (C♯–F).
+- Fingerings from Wikipedia's 12-hole Alto C chart SVG (decoded from its
+  shapes), consistent with pureocarinas.com where it states a note.
+  Sub-holes by both middle fingers (Taiwanese layout). Tests check that
+  naturals lift one hole at a time.
+- Models (`state.ocModel`, select before the instrument; separate from the
+  key/size in `ocInstrument`): 12-hole (A4–F6), 10-hole (C5–F6, same holes
+  minus sub-holes; C♯ = right pinky half, D♯ = E + pinky, per
+  pureocarinas.com), 6-hole pendant (C5–E6, Wikipedia's 6-hole chart SVG,
+  half holes), 4-hole English pendant (C5–C6 = the 6-hole chart without
+  thumbs; matches the public-domain Commons 4-hole chart). `familyOf(inst,
+  model)`, `hornView({ model })`, `guideLine(…, model)` take the model. Double/triple chamber left out on purpose: fingerings
+  vary by maker and system (Vicinelli/Asian vs Pacchioni), no standard
+  chart.
+- Sound: audio.js `setLead('ocarina')` (sine + 2nd harmonic, breath noise,
+  delayed vibrato) for single notes; chords stay on the synth.
 
 ## Sax view (educational, built in phases)
 
@@ -299,7 +430,7 @@ phase, so build one phase at a time and check back.
   shared. In the sax view every mode is selectable (`suggest()` falls back to
   the theory library for modes a style lacks).
 - Sax view controls live in the header (`#saxbar`, sax view only):
-  Explore/Practice, instrument, Written/Concert and an **Options ▾**
+  instrument, Written/Concert and an **Options ▾**
   dropdown (note names, movable do, minor keys, show, names under notes,
   fingering strip; `optsOpen` keeps it open across re-renders, outside
   click closes it). The title shrinks first (its long line is cut off,
@@ -360,7 +491,7 @@ phase, so build one phase at a time and check back.
   chord-scale, guide-tone line, play-along. Phase 3 (done): staff, Show
   staff/grid/both, names under notes. Phase 4 (done): fingering panel +
   strip. Phase 5a (done, native mic untested): tuner, play-it-back
-  exercise, play-along feedback. Phase 5b (done): Practice mode. Phase 5c
+  exercise, play-along feedback. Phase 5b (Practice mode) was removed. Phase 5c
   (done, native print untested): practice sheet + melody MIDI. Dropped for
   now: horn lines, altissimo.
 - **Practice sheet** (`printSheet` in app.js): fills `#printsheet` (built
@@ -374,15 +505,6 @@ phase, so build one phase at a time and check back.
   scale (format 0, eighths as Play scale) and guide-tone line (format 1,
   line + chords track, play-along bar lengths, chord markers). Sounding
   (concert) pitch. Drag-out reuses `wireMidiDrag(btn, build)` / `drag_midi`.
-- **Practice mode** (`state.practice`, Explore | Practice in the sax view;
-  `.horn.practicing` hides the explore parts). Drills in `ui/quiz.js`
-  (pure, injectable rng): `degree` (cadence then a note; answers are
-  syllable + degree; resolves stepwise to Do after answering), `tone`
-  (`playOver`: chord then a note on top), `read` (a key note on the staff
-  in written pitch; answer by name or by playing it with the tuner on).
-  Levels in `state.levels`; scores per drill:level in localStorage
-  `chordfinder:quiz` (streak, best, last-20 accuracy; 90% over 20 suggests
-  the next level). Keys: 1–9/0 answer, R replay, Space next/replay.
 - **Microphone** (`ui/pitch.js` pure YIN + `noteTracker`; `ui/mic.js` +
   `ui/mic-worklet.js`): opened only on "🎤 Listen"/"🎯 Play it back";
   nothing recorded or stored. Samples come from an AudioWorklet (not rAF —

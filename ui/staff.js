@@ -14,6 +14,8 @@ export const stepOf = (letter, octave) => octave * 7 + letter;
 export const CLEFS = {
   treble: { id: 'treble', glyph: '𝄞', bottom: stepOf(2, 4), sharps: [8, 5, 9, 6, 3, 7, 4], flats: [4, 7, 3, 6, 2, 5, 1] },
   bass: { id: 'bass', glyph: '𝄢', bottom: stepOf(4, 2), sharps: [6, 3, 7, 4, 1, 5, 2], flats: [2, 5, 1, 4, 0, 3, -1] },
+  // Alto (viola) clef: middle line = middle C, bottom line F3.
+  alto: { id: 'alto', glyph: '𝄡', bottom: stepOf(3, 3), sharps: [7, 4, 8, 5, 2, 6, 3], flats: [3, 6, 2, 5, 1, 4, 0] },
 };
 
 const SHARP_ORDER = [3, 0, 4, 1, 5, 2, 6]; // F C G D A E B

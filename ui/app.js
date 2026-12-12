@@ -1,18 +1,25 @@
 import { MODES, MODIFIERS, MODE_ABBR, SPELLINGS, STYLES, mod, styleById, styleModes, suggest } from './theory.js';
 import { buildTree, layout, rootOffset, rootPaths } from './graph.js';
-import { playChord, playSequence, playNote, playNotes, playLine, playAlong, playOver, playStrum, stop } from './audio.js';
-import { DRILLS, drillById, makeQuestion, isRight, record, accuracy, ready, emptyStats } from './quiz.js';
-import { voiceSequence, progressionToMidi, midiFileName, melodyToMidi, notesToMidi, GM_SAX, GM_GUITAR } from './midi.js';
-import { INSTRUMENTS, REGISTERS, SCALES, SAX_RANGE, hornView, formatNote, solfa, degreeLabel, chordLayer, chordSymbol, guideLine, octaveOf } from './horn.js';
+import { playChord, playSequence, playNote, playNotes, playLine, playAlong, playStrum, stop, setLead } from './audio.js';
+import { voiceSequence, progressionToMidi, midiFileName, melodyToMidi, notesToMidi, GM_GUITAR } from './midi.js';
+import { SCALES, instrumentById, instrumentsOf, familyOf, soundsLine, hornView, formatNote, solfa, degreeLabel, chordLayer, chordSymbol, guideLine, octaveOf } from './horn.js';
 import { keySignature, layoutStaff, STAFF } from './staff.js';
 import { KEYS, DIAGRAM, fingeringsFor, LAYOUTS, layoutById } from './fingering.js';
+import { OC_MODELS, ocModel, holesOf, ocFingerings } from './ocarina.js';
+import { REC_MODELS, recModel, REC_DIAGRAM, REC_HOLES, recFingerings } from './recorder.js';
+import { VALVES4, VALVE_T, valveChart } from './brass.js';
+import { KAL_TINES, KAL_DIAGRAM, kalimbaFingerings } from './kalimba.js';
+import { HARP_DIAGRAM, harpFingerings, harpPosition } from './harmonica.js';
+import { WH_DIAGRAM, WH_HOLES, whistleFingerings } from './whistle.js';
+import { FL_DIAGRAM, FL_HOLES, fluteFingerings } from './flute.js';
+import { CL_DIAGRAM, CL_HOLES, clarinetFingerings } from './clarinet.js';
+import { SLIDE_DIAGRAM, POSITIONS, tromboneFingerings, samePosition } from './trombone.js';
 import { startMic, stopMic, micOn } from './mic.js';
 import { freqOf } from './pitch.js';
 import { STRUMS, strumById, styleStrum, customStrum, cleanSteps, cycleStep, resizeSteps, counts, strumProgression, strumNotes } from './strum.js';
-import { FRET_DRILLS, FRET_LEVELS, PRACTICE_FRETS, fretDrillById, makeFretQuestion, isFretRight, pcName, nearestString } from './fretquiz.js';
 import { initPiano, renderPiano as renderPianoView, stopPiano, pianoBusy, resetPiano, pianoKey, panelVoicings, panelComp, compMidiNotes, miniKeys, chordKeys, pianoComp, GM_PIANO } from './pianoview.js';
 import { COMPS, styleComp } from './comp.js';
-import { voicing, shapeText, baseFret, voicingMidi, alternates, voiceLead, scalePositions, shapeInPosition, shapePosition, positionTab, shapeTab, bassArpeggio, FRETTED, FRETS, INLAYS, fretboardView, scaleRun as fretRun } from './guitar.js';
+import { voicing, shapeText, baseFret, voicingMidi, alternates, voiceLead, scalePositions, shapeInPosition, shapePosition, positionTab, shapeTab, bassArpeggio, fingerNumber, FRETTED, frettedById, FRETS, INLAYS, fretboardView, scaleRun as fretRun, nearestString } from './guitar.js';
 
 // Branch (lane) colours per theme; hex because graph strokes append an alpha.
 const PALETTES = {
@@ -49,6 +56,9 @@ const loadSaved = () => {
   // The play panel's Names | Guitar toggle became Names | Guitar | Piano.
   if (saved.panel === undefined && 'guitar' in saved) saved.panel = saved.guitar ? 'guitar' : 'names';
   delete saved.guitar;
+  // Practice modes were removed.
+  for (const k of ['practice', 'drill', 'levels', 'gPractice', 'gDrill', 'gLevels', 'pPractice', 'pDrill', 'pLevels']) delete saved[k];
+  try { localStorage.removeItem('chordfinder:quiz'); } catch { /* storage unavailable */ }
   return saved;
 };
 const state = Object.assign(
@@ -56,17 +66,14 @@ const state = Object.assign(
     returnStyle: 'node', compact: true, borrowed: false, chordsOpen: true, settingsOpen: false,
     styleId: 'theory', length: 'phrase', panel: 'names', theme: 'dark', corners: 'round', countIn: true,
     // Sax view
-    view: 'chords', instrument: 'alto', pitch: 'written', hornScale: 'mode', names: 'letters', solfa: false, minorDo: 'do',
+    view: 'chords', lastInst: 'sax', instrument: 'alto', ocInstrument: 'oc-alto', ocModel: '12', recInstrument: 'rec-soprano', recModel: 'baroque', brInstrument: 'tpt', whInstrument: 'wh-d', flInstrument: 'flute', clInstrument: 'cl-bb', tbInstrument: 'tbn', vcInstrument: 'vc-soprano', kaInstrument: 'kalimba', hmInstrument: 'harp-c', pitch: 'written', hornScale: 'mode', names: 'letters', solfa: false, minorDo: 'do',
     bars: 1, guideLine: false, show: 'both', underNames: true, strip: true, fingerLayout: 'schematic',
-    practice: false, drill: 'degree', levels: { degree: 0, tone: 0, read: 0 },
     folded: {}, scaleSize: 1, fingerSize: 1, // collapsed sax boxes (scale / lead / finger); size steps 1–3
     // Guitar view
     fretInst: 'guitar', fretLabels: 'names', lefty: false, gVoice: 'easy', gPos: 0, strum: 'auto', customStrum: null, pStrum: true,
-    gPractice: false, gDrill: 'find', gLevels: { find: 0, name: 0 },
     // Piano view
-    pianoSize: 61, pLabels: 'names', pHands: 'both', pOct: 1, pVoicing: 'close', pExt: 'as', pAltered: false,
-    pReharm: [], comp: 'auto', pKeys: false, pEcho: true,
-    pPractice: false, pDrill: 'play', pLevels: { play: 0, quality: 0, inversion: 0, read: 0 } },
+    pianoSize: 61, pInst: 'piano', pMallet: 'm-close', pLabels: 'names', pHands: 'both', pOct: 1, pVoicing: 'close', pExt: 'as', pAltered: false,
+    pReharm: [], comp: 'auto', pKeys: false, pEcho: true },
   loadSaved(),
   { v: STATE_VERSION },
 );
@@ -142,13 +149,82 @@ function renderStatic() {
   $('density').onclick =(e) => { const b = e.target.closest('[data-compact]'); if (b) update({ compact: b.dataset.compact === '1' }); };
   $('theme').onchange = (e) => update({ theme: e.target.value });
   $('corners').onclick = (e) => { const b = e.target.closest('[data-corners]'); if (b) update({ corners: b.dataset.corners }); };
-  $('view').onclick = (e) => { const b = e.target.closest('[data-view]'); if (b) update({ view: b.dataset.view }); };
+  wireViews();
   wireHorn();
   wireGuitar();
   initPiano({
     state, save, update, esc, seg, segClick, modeLabel, lent, chordTitle, wireMidiDrag, midiButton, renderDetail,
-    model: () => model, selectedBranch, quizStats: () => quizStats, saveQuiz, metroButton, barHits,
+    model: () => model, selectedBranch, metroButton, barHits,
   });
+}
+
+// ------------------------------------------------------------ view switch
+
+/** Instrument picker: [id, menu name, button name, state patch] by category.
+ *  The views behind them: piano, guitar (guitar + bass), and the wind view
+ *  (flute, clarinet, sax, recorder, tin whistle, ocarina, valve brass). Guitar, bass, ukulele and
+ *  mandolin share the guitar view. */
+const INST_GROUPS = [
+  ['Keys', [['piano', 'Piano', 'Piano', { view: 'piano', pInst: 'piano' }], ['vibes', 'Vibraphone', 'Vibes', { view: 'piano', pInst: 'vibes' }], ['marimba', 'Marimba', 'Marimba', { view: 'piano', pInst: 'marimba' }], ['accordion', 'Accordion', 'Accordion', { view: 'piano', pInst: 'accordion' }], ['kalimba', 'Kalimba', 'Kalimba', { view: 'kalimba' }]]],
+  ['Strings', [
+    ['guitar', 'Guitar', 'Guitar', { view: 'guitar', fretInst: 'guitar' }],
+    ['bass', 'Bass guitar', 'Bass', { view: 'guitar', fretInst: 'bass' }],
+    ['ukulele', 'Ukulele', 'Ukulele', { view: 'guitar', fretInst: 'ukulele' }],
+    ['ukulele-low', 'Ukulele (low G)', 'Uke low G', { view: 'guitar', fretInst: 'ukulele-low' }],
+    ['mandolin', 'Mandolin', 'Mandolin', { view: 'guitar', fretInst: 'mandolin' }],
+    ['banjo', 'Banjo', 'Banjo', { view: 'guitar', fretInst: 'banjo' }],
+    ['violin', 'Violin', 'Violin', { view: 'guitar', fretInst: 'violin' }],
+    ['viola', 'Viola', 'Viola', { view: 'guitar', fretInst: 'viola' }],
+    ['cello', 'Cello', 'Cello', { view: 'guitar', fretInst: 'cello' }],
+    ['dbass', 'Double bass', 'Double bass', { view: 'guitar', fretInst: 'dbass' }],
+    ['seven', '7-string guitar', '7-string', { view: 'guitar', fretInst: 'seven' }],
+    ['baritone', 'Baritone guitar', 'Baritone', { view: 'guitar', fretInst: 'baritone' }],
+    ['bass5', '5-string bass', '5-string bass', { view: 'guitar', fretInst: 'bass5' }],
+  ]],
+  ['Woodwind', [
+    ['flute', 'Flute', 'Flute', { view: 'flute' }],
+    ['clarinet', 'Clarinet', 'Clarinet', { view: 'clarinet' }],
+    ['sax', 'Saxophone', 'Sax', { view: 'sax' }],
+    ['recorder', 'Recorder', 'Recorder', { view: 'recorder' }],
+    ['whistle', 'Tin whistle', 'Whistle', { view: 'whistle' }],
+    ['ocarina', 'Ocarina', 'Ocarina', { view: 'ocarina' }],
+    ['harmonica', 'Harmonica (diatonic)', 'Harmonica', { view: 'harmonica' }],
+  ]],
+  // Trumpet, cornet, flugelhorn, alto horn, baritone: one valve chart.
+  ['Voice', [['voice', 'Voice', 'Voice', { view: 'voice' }]]],
+  ['Brass', [['brass', 'Valve brass (trumpet … tuba)', 'Brass', { view: 'brass' }], ['trombone', 'Trombone', 'Trombone', { view: 'trombone' }]]],
+];
+const INST_PICKS = INST_GROUPS.flatMap(([, list]) => list);
+const instPick = (id) => INST_PICKS.find((p) => p[0] === id) ?? INST_PICKS.find((p) => p[0] === 'sax');
+/** The picker entry the current view shows (null on the Chords page). */
+const viewInst = () => (state.view === 'chords' ? null : state.view === 'guitar' ? state.fretInst : state.view === 'piano' ? state.pInst ?? 'piano' : state.view);
+let instMenuOpen = false;
+
+function renderViews() {
+  const cur = viewInst(), last = instPick(state.lastInst);
+  document.querySelector('#view [data-view="chords"]').classList.toggle('on', state.view === 'chords');
+  $('instBtn').textContent = last[2];
+  $('instBtn').classList.toggle('on', cur !== null);
+  $('instMore').classList.toggle('on', cur !== null);
+  $('instMore').setAttribute('aria-expanded', instMenuOpen);
+  $('instMenu').hidden = !instMenuOpen;
+  $('instMenu').innerHTML = INST_GROUPS.map(([group, list]) => `<div class="instgroup">${esc(group)}</div>`
+    + list.map(([id, name]) => `<button data-pick="${id}" class="${id === cur ? 'on' : ''}">${esc(name)}</button>`).join('')).join('');
+}
+
+function wireViews() {
+  const pick = (id) => { instMenuOpen = false; const p = instPick(id); update({ ...p[3], lastInst: p[0] }); };
+  $('view').onclick = (e) => {
+    const btn = e.target.closest('button'); // not closest('[data-view]'): <body> carries data-view too
+    if (!btn) return;
+    if (btn.dataset.view === 'chords') { instMenuOpen = false; update({ view: 'chords' }); }
+    else if (btn.id === 'instBtn') pick(state.lastInst);
+    else if (btn.id === 'instMore') { instMenuOpen = !instMenuOpen; renderViews(); }
+  };
+  $('instMenu').onclick = (e) => { const b = e.target.closest('[data-pick]'); if (b) pick(b.dataset.pick); };
+  const close = () => { if (instMenuOpen) { instMenuOpen = false; renderViews(); } };
+  document.addEventListener('mousedown', (e) => { if (!e.target.closest('.viewwrap')) close(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
 }
 
 function markActive() {
@@ -172,7 +248,7 @@ function markActive() {
   document.querySelectorAll('#returnStyle [data-ret]').forEach((b) => b.classList.toggle('on', b.dataset.ret === state.returnStyle));
   document.querySelectorAll('#borrowed [data-borrow]').forEach((b) => b.classList.toggle('on', (b.dataset.borrow === '1') === state.borrowed));
   document.querySelectorAll('#density [data-compact]').forEach((b) => b.classList.toggle('on', (b.dataset.compact === '1') === state.compact));
-  document.querySelectorAll('#view [data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === state.view));
+  renderViews();
   $('theme').value = state.theme in PALETTES ? state.theme : 'dark';
   document.querySelectorAll('#corners [data-corners]').forEach((b) => b.classList.toggle('on', b.dataset.corners === state.corners));
   applyTheme();
@@ -504,13 +580,15 @@ document.addEventListener('mousedown', (e) => {
   $('pstrumbtn')?.classList.remove('open');
 });
 
-/** Small guitar chord diagram: strings low E (left) to high E, four frets,
- *  nut or a start-fret number, x / o above muted and open strings. */
+/** Small chord diagram: strings low E (left) to high E (ukulele: G C E A),
+ *  four frets, nut or a start-fret number, x / o above muted and open strings. */
 function chordBox(v, k = 1) {
-  const base = baseFret(v), dx = 7, dy = 9, x0 = 10, y0 = 9;
+  const n = v.frets.length, last = n - 1;
+  // 7 strings sit a little closer so the box keeps its width.
+  const base = baseFret(v), dx = n > 6 ? 6 : 7, dy = 9, x0 = 10 + (42 - n * dx) / 2, y0 = 9;
   const sx = (s) => x0 + s * dx, fy = (f) => y0 + (f - base + 0.5) * dy;
   const strings = v.frets.map((_, s) => `<line x1="${sx(s)}" y1="${y0}" x2="${sx(s)}" y2="${y0 + 4 * dy}"/>`).join('');
-  const frets = [0, 1, 2, 3, 4].map((i) => `<line x1="${sx(0)}" y1="${y0 + i * dy}" x2="${sx(5)}" y2="${y0 + i * dy}"/>`).join('');
+  const frets = [0, 1, 2, 3, 4].map((i) => `<line x1="${sx(0)}" y1="${y0 + i * dy}" x2="${sx(last)}" y2="${y0 + i * dy}"/>`).join('');
   const marks = v.frets.map((f, s) => f < 0
     ? `<text class="mx" x="${sx(s)}" y="${y0 - 2.5}">×</text>`
     : f === 0 ? `<circle class="mo" cx="${sx(s)}" cy="${y0 - 4.5}" r="2"/>` : '').join('');
@@ -518,7 +596,7 @@ function chordBox(v, k = 1) {
   const barre = b ? `<rect class="fd" x="${sx(b.from) - 2.8}" y="${fy(b.fret) - 2.8}" width="${sx(b.to) - sx(b.from) + 5.6}" height="5.6" rx="2.8"/>` : '';
   const dots = v.frets.map((f, s) => (f > 0 && !(b && f === b.fret && s >= b.from && s <= b.to)
     ? `<circle class="fd" cx="${sx(s)}" cy="${fy(f)}" r="2.8"/>` : '')).join('');
-  const nut = base === 1 ? `<line class="nut" x1="${sx(0) - 0.5}" y1="${y0}" x2="${sx(5) + 0.5}" y2="${y0}"/>`
+  const nut = base === 1 ? `<line class="nut" x1="${sx(0) - 0.5}" y1="${y0}" x2="${sx(last) + 0.5}" y2="${y0}"/>`
     : `<text class="fr" x="${x0 - 4}" y="${fy(base) + 2.5}">${base}</text>`;
   const h = y0 + 4 * dy + 2;
   return `<svg class="gbox" viewBox="0 0 50 ${h}" width="${50 * k}" height="${h * k}" aria-hidden="true">${frets}${strings}${nut}${barre}${dots}${marks}</svg>`;
@@ -846,8 +924,24 @@ function playBranch(b, startAt = 0, countIn = false) {
 let hornFocus = null;
 let linePlaying = false, alongPlaying = false;
 
+// The sax, ocarina and recorder views are one view (`#horn`) with a
+// different instrument family: range, registers, fingering chart and
+// diagram. Each keeps its own instrument (and model) in state.
+const HORN_VIEWS = { sax: 'instrument', ocarina: 'ocInstrument', recorder: 'recInstrument', brass: 'brInstrument', whistle: 'whInstrument', flute: 'flInstrument', clarinet: 'clInstrument', trombone: 'tbInstrument', voice: 'vcInstrument', kalimba: 'kaInstrument', harmonica: 'hmInstrument' };
+const isOcarina = () => state.view === 'ocarina';
+const isHornView = () => state.view in HORN_VIEWS;
+const instKey = () => HORN_VIEWS[state.view] ?? 'instrument';
+const hornInstId = () => state[instKey()];
+/** The model of the shown family: ocarina type or recorder fingering. */
+const famModel = () => (state.view === 'recorder' ? state.recModel : state.ocModel);
+/** Range, registers … of the shown instrument (the ocarina's by model). */
+const fam = (inst = currentInst()) => familyOf(inst, famModel());
+/** "Alto sax", "Alto C ocarina · 6-hole pendant", "Alto recorder · German". */
+const instTitle = (inst) => (inst.family === 'ocarina' ? `${inst.name} · ${ocModel(state.ocModel).name}`
+  : inst.family === 'recorder' && state.recModel !== 'baroque' ? `${inst.name} · ${recModel(state.recModel).name}` : inst.name);
+
 const hornModel = (chord = null) => hornView({
-  instrumentId: state.instrument, pitch: state.pitch, rootPc: state.rootPc, modeId: state.modeId,
+  instrumentId: hornInstId(), model: famModel(), pitch: state.pitch, rootPc: state.rootPc, modeId: state.modeId,
   scaleId: state.hornScale, chord,
 });
 
@@ -865,7 +959,7 @@ function hornProgression() {
   const chords = [model.s.tonic, ...b.chords];
   const h = hornModel();
   const layers = chords.map((c) => chordLayer(c, model.s.key, h.key));
-  return { b, chords, layers, line: guideLine(layers, h.inst, state.pitch) };
+  return { b, chords, layers, line: guideLine(layers, h.inst, state.pitch, famModel()) };
 }
 
 /** Bars per chord for the play-along, the last chord held so the loop fills
@@ -886,14 +980,18 @@ function renderHorn() {
   // The title names the scale chosen with the scale chips; with a soloing
   // scale (pentatonic, blues) the key it belongs to goes underneath.
   const solo = h.scale.id !== 'mode';
-  const pitchTag = written ? 'written' : 'concert';
+  // An instrument that sounds as written (Alto C ocarina) needs no pitch tag.
+  const pitchTag = inst.shift ? ` (${written ? 'written' : 'concert'})` : '';
   $('keyTitle').textContent = solo
-    ? `${inst.name} — ${nm(h.tonic)} ${h.scale.name.toLowerCase()} (${pitchTag})`
-    : `${inst.name} — ${nm(h.key)} ${modeLabel(h.mode)} (${pitchTag})`;
+    ? `${instTitle(inst)} — ${nm(h.tonic)} ${h.scale.name.toLowerCase()}${pitchTag}`
+    : `${instTitle(inst)} — ${nm(h.key)} ${modeLabel(h.mode)}${pitchTag}`;
   const keyLine = solo ? `Key: ${nm(h.key)} ${h.mode.name}. ` : '';
-  $('keyFeel').textContent = keyLine + (written
-    ? `Concert ${nm(h.otherKey)} ${h.mode.name}. The ${inst.name.toLowerCase()} is in ${inst.key}: it sounds ${inst.interval} lower than written.`
-    : `Written ${nm(h.otherKey)} ${h.mode.name} for ${inst.name.toLowerCase()} (in ${inst.key}: sounds ${inst.interval} lower than written).`);
+  const isIn = inst.family === 'voice' || inst.family === 'harmonica' ? '' : ` is in ${inst.key}:`; // 'Harmonica in G' says it already
+  $('keyFeel').textContent = keyLine + (inst.family === 'voice' && !inst.shift ? `${inst.name} range, ${inst.bassClef ? 'bass' : 'treble'} clef.` : written
+    ? `Concert ${nm(h.otherKey)} ${h.mode.name}. The ${lowName(inst)}${isIn ? `${isIn} it` : ''} ${soundsLine(inst)}.`
+    : `Written ${nm(h.otherKey)} ${h.mode.name} for ${lowName(inst)} (${isIn ? `in ${inst.key}: ` : ''}${soundsLine(inst)}).`);
+  // Harmonica: the key on a C harp's tab is a position (2nd = cross harp).
+  if (inst.family === 'harmonica') $('keyFeel').textContent += ` ${harpPosition((written ? h.key : h.otherKey).pc).label}.`;
   $('keyFeel').title = $('keyFeel').textContent; // the line is cut off when space is short
 
   const branches = model.tree.branches.map((b) =>
@@ -907,10 +1005,11 @@ function renderHorn() {
 
   // Header: instrument, pitch and the display options (a dropdown panel).
   $('saxbar').innerHTML = `
-    ${seg('practice', [[false, 'Explore'], [true, 'Practice', 'Ear-training and reading drills']])}
-    <select id="inst" class="select" aria-label="Instrument">${INSTRUMENTS.map((i) =>
-      `<option value="${i.id}"${i.id === inst.id ? ' selected' : ''}>${esc(i.name)} (${i.key})</option>`).join('')}</select>
-    ${seg('pitch', [['written', 'Written', 'What the player reads'], ['concert', 'Concert', 'What sounds: piano pitch']])}
+    ${inst.family === 'ocarina' ? `<select id="ocmodel" class="select" aria-label="Ocarina type" title="${esc(ocModel(state.ocModel).tip)}">${OC_MODELS.map((m) =>
+      `<option value="${m.id}"${m.id === state.ocModel ? ' selected' : ''} title="${esc(m.tip)}">${esc(m.name)}</option>`).join('')}</select>` : ''}
+    <select id="inst" class="select" aria-label="Instrument">${instrumentsOf(inst.family).map((i) =>
+      `<option value="${i.id}"${i.id === inst.id ? ' selected' : ''}>${esc(i.name)}${!['ocarina', 'voice', 'harmonica'].includes(i.family) ? ` (${i.key})` : ''}</option>`).join('')}</select>
+    ${inst.shift ? seg('pitch', [['written', 'Written', 'What the player reads (the fingered note)'], ['concert', 'Concert', 'What sounds: piano pitch']]) : ''}
     <div class="hoptwrap">
       <button class="hoptbtn${optsOpen ? ' open' : ''}" id="hoptbtn" aria-expanded="${optsOpen}">Options ▾</button>
       <div class="hopts" id="hopts"${optsOpen ? '' : ' hidden'}>
@@ -919,14 +1018,15 @@ function renderHorn() {
         ${state.solfa ? `<div class="hfield"><span>Minor keys</span>${seg('minorDo', [['do', 'Do-based', 'Minor tonic is Do (♭3 = Me)'], ['la', 'La-based', 'Minor tonic is La']])}</div>` : ''}
         <div class="hfield"><span>Show</span>${seg('show', [['both', 'Staff + grid'], ['staff', 'Staff'], ['grid', 'Grid']])}</div>
         <div class="hfield"><span>Names under notes</span>${seg('underNames', [[true, 'On'], [false, 'Off']])}</div>
-        <div class="hfield"><span>Fingering strip</span>${seg('strip', [[true, 'On', 'Small fingering charts under the scale staff'], [false, 'Off']])}</div>
-        <div class="hfield"><span>Fingering chart</span>${seg('fingerLayout', LAYOUTS.map((l) => [l.id, l.name, l.tip]))}</div>
+        ${hasFingering() ? `<div class="hfield"><span>Fingering strip</span>${seg('strip', [[true, 'On', 'Small fingering charts under the scale staff'], [false, 'Off']])}</div>` : ''}
+        ${inst.family === 'recorder' ? `<div class="hfield"><span>Fingering</span>${seg('recModel', REC_MODELS.map((m) => [m.id, m.name, m.tip]))}</div>` : ''}
+        ${inst.family === 'sax' ? `<div class="hfield"><span>Fingering chart</span>${seg('fingerLayout', LAYOUTS.map((l) => [l.id, l.name, l.tip]))}</div>` : ''}
       </div>
     </div>`;
-  $('inst').onchange = (e) => update({ instrument: e.target.value });
+  $('inst').onchange = (e) => update({ [instKey()]: e.target.value });
+  if ($('ocmodel')) $('ocmodel').onchange = (e) => update({ ocModel: e.target.value });
 
   $('horn').innerHTML = `
-    <div class="quiz" id="hquiz"></div>
     <div class="hprog">
       <select id="hbranch" class="select" aria-label="Progression" title="Progression">${branches}</select>
       <div class="hchords" id="hchords">
@@ -938,7 +1038,7 @@ function renderHorn() {
     </div>
     <div class="hplay">
       ${metroButton()}<button class="play" id="halong" title="The progression on a loop, from the chord shown · Space">${alongPlaying ? '■ Stop' : '▶ Play'}</button>
-      <button class="mic${micOn() ? ' on' : ''}" id="hmic" title="Tuner: listens to your sax. Nothing is recorded or saved.">${micOn() ? '● Listening' : '🎤 Listen'}</button>
+      <button class="mic${micOn() ? ' on' : ''}" id="hmic" title="Tuner: listens to your ${esc(instWord())}. Nothing is recorded or saved.">${micOn() ? '● Listening' : '🎤 Listen'}</button>
       <div class="hfield inline"><span>Guide-tone line</span>${seg('guideLine', [[false, 'Off'], [true, 'On', 'Play and show a smooth line through each chord’s 3rd and 7th']])}</div>
       <div class="hfield inline"><span>Bars per chord</span>${seg('bars', [[1, '1'], [2, '2']])}</div>
       <label class="tempo">Tempo <input id="hbpm" type="range" min="50" max="180" value="${state.bpm}"> <span id="hbpmv">${state.bpm}</span></label>
@@ -965,8 +1065,6 @@ function renderHorn() {
   $('hbpm').oninput = (e) => { state.bpm = +e.target.value; $('hbpmv').textContent = state.bpm; save(); };
   const use7 = $('use7');
   if (use7) use7.onclick = () => update({ color: 'seventh' });
-  $('horn').classList.toggle('practicing', !!state.practice);
-  if (state.practice) renderQuiz();
   renderFocus(p);
 }
 
@@ -1008,7 +1106,7 @@ function renderFocus(p = hornProgression()) {
         `<button class="hnote${i === 0 ? ' tonic' : ''}${n.blue ? ' blue' : ''}" data-pc="${n.pc}" title="${n.blue ? 'Blue note' : ''}">
           <b>${esc(nm(n))}</b>${state.solfa ? `<i>${esc(syl(n))}</i>` : ''}<small>${esc(degreeLabel(n, h.tonic))}</small></button>`).join('')}</div>
       <button class="play" id="hplay">${linePlaying ? '■ Stop' : '▶ Play scale'}</button>
-      <button class="mic${exercise ? ' on' : ''}" id="hexer" title="Play this scale on your sax, up and down: the app listens and moves on when each note is right">${exercise ? '■ Stop exercise' : '🎯 Play it back'}</button>
+      <button class="mic${exercise ? ' on' : ''}" id="hexer" title="Play this scale on your ${esc(instWord())}, up and down: the app listens and moves on when each note is right">${exercise ? '■ Stop exercise' : '🎯 Play it back'}</button>
       ${midiButton('hmidiScale', 'Drag into your DAW or MuseScore: this scale up and down, as Play scale plays it (concert pitch)')}</div>`;
   } else {
     const l = h.layer, sym = chordSymbol(l, state.names);
@@ -1043,11 +1141,12 @@ function renderFocus(p = hornProgression()) {
     if (!rows.has(r)) rows.set(r, Array(12).fill(null));
     rows.get(r)[c.pc] = c;
   }
-  const regTip = Object.fromEntries(REGISTERS.map((r) => [r.id, r.tip]));
+  const registers = fam(inst).registers;
+  const regTip = Object.fromEntries(registers.map((r) => [r.id, r.tip]));
   const cell = (c) => {
     if (!c) return '<span class="hcell empty"></span>';
     const here = `${nm(c)}${c.octave}`, there = `${formatNote(c.other.letter, c.other.acc, state.names)}${c.other.octave}`;
-    const tip = (written ? `Written ${here} · sounds ${there} (concert)` : `Concert ${here} · written ${there} for ${inst.name.toLowerCase()}`)
+    const tip = (written ? `Written ${here} · sounds ${there} (concert)` : `Concert ${here} · written ${there} for ${lowName(inst)}`)
       + (c.fn ? `\n${fnName[c.fn]} of ${chordSymbol(h.layer, state.names)}${c.guide ? ' · guide tone' : ''}` : '')
       + `\n${regTip[c.register]}`;
     const cls = ['hcell', `r-${c.register}`, c.inScale && 'in', c.tonic && 'tonic', c.blue && 'blue',
@@ -1064,7 +1163,7 @@ function renderFocus(p = hornProgression()) {
     : `<span><i class="sw tonic"></i>tonic</span><span><i class="sw in"></i>in the scale</span>
        ${h.scale.blue ? '<span><i class="sw blue"></i>blue note</span>' : ''}`)
     + `<span class="sep"></span>
-      ${REGISTERS.map((r) => `<span title="${esc(r.tip)}"><i class="bar r-${r.id}"></i>${esc(r.tip.split(':')[0])}${r.id === 'low' ? '' : ` · ${esc(r.tip.split(': ')[1])}`}</span>`).join('')}
+      ${fam(h.inst).registers.map((r) => `<span title="${esc(r.tip)}"><i class="bar r-${r.id}"></i>${esc(r.tip.split(':')[0])}${r.id === 'low' ? '' : ` · ${esc(r.tip.split(': ')[1])}`}</span>`).join('')}
       <span class="hint">Click a chord to see its notes · click a note to hear it (concert pitch) · Space plays along</span>`;
 }
 
@@ -1076,11 +1175,11 @@ function renderFocus(p = hornProgression()) {
 function renderStaves(h, p, chord, nm, syl) {
   if (state.show === 'grid') return;
   const { clef, rows, focus, lead } = buildStaves(h, p, chord, nm, syl);
-  focus.strip = state.strip;
+  focus.strip = state.strip && hasFingering();
   // Fixed height (ledger room from A3 to E6 in treble) and, for the focus
   // staff, the width of a full octave with a 7-accidental key signature, so
   // the boxes keep their size as the scale, chord or key changes.
-  const noteW = state.strip ? 48 : STAFF.noteW;
+  const noteW = focus.strip ? stripNote().w : STAFF.noteW;
   focus.minWidth = 8 + STAFF.clefW + 7 * STAFF.sigW + 8 + STAFF.barPad + 8 * noteW + 2 * STAFF.accW;
   focus.panel = 'scale';
   focus.zoom = SCALE_SIZES[state.scaleSize] ?? 1;
@@ -1106,10 +1205,13 @@ const panelHead = (id, title, extra = '') =>
   `<h4 class="phead"><button class="pfold" data-panel="${id}" title="${state.folded[id] ? 'Show' : 'Hide'} this panel">
     <span class="caret">${state.folded[id] ? '▸' : '▾'}</span>${esc(title)}</button>${extra}</h4>`;
 
+/** Bass clef: always for bass-clef parts (trombone), else concert pitch of low instruments. */
+const bassStaff = (inst) => !!inst.bassClef || (state.pitch === 'concert' && !!inst.bassConcert);
+
 /** The staves' content (shared by the view and the practice sheet): clef,
  *  rows of text under the notes, the focus staff and the lead sheet. */
 function buildStaves(h, p, chord, nm, syl, { guide = state.guideLine, current = hornFocus } = {}) {
-  const clef =state.pitch === 'concert' && ['tenor', 'bari'].includes(h.inst.id) ? 'bass' : 'treble';
+  const clef = bassStaff(h.inst) ? 'bass' : 'treble';
   const mid = clef === 'bass' ? 50 : 71; // middle line: D3 / B4
   const top = h.cells.at(-1).midi, bottom = h.cells[0].midi;
   const keySig = keySignature(h.key, h.mode.id);
@@ -1120,27 +1222,26 @@ function buildStaves(h, p, chord, nm, syl, { guide = state.guideLine, current = 
   const toNote = (c, cls) => ({ letter: c.letter, acc: c.acc, octave: c.octave, midi: c.midi, sound: c.sound,
     written: c.sound + h.inst.shift, cls, texts: texts(c) });
 
-  // Focus staff. The root/tonic is the one whose octave sits nearest the
-  // middle of the staff.
-  const roots = h.cells.filter((c) => c.tonic && c.midi + 12 <= top)
-    .sort((a, b) => Math.abs(a.midi + 6 - mid) - Math.abs(b.midi + 6 - mid));
-  const t = roots[0];
+  // Focus staff: one octave from the root/tonic nearest the middle of the staff.
+  const { lo, root: t } = octaveWindow(h, mid);
   let focus;
   if (!chord) {
     const s = h.scale;
     const sig = s.id === 'mode' ? keySig : keySignature(h.tonic, s.minor ? 'aeolian' : 'ionian');
-    const notes = h.cells.filter((c) => c.inScale && c.midi >= t.midi && c.midi <= t.midi + 12)
+    const notes = h.cells.filter((c) => c.inScale && c.midi >= lo && c.midi <= lo + 12)
       .map((c) => toNote(c, [c.tonic && 'tonic', c.blue && 'blue'].filter(Boolean).join(' ')));
     focus = { title: 'Scale', sig, bars: [{ notes }] };
   } else {
-    // Chord tones upward from the root, each on the next note above the last.
+    // Chord tones upward from the root, each on the next note above the last;
+    // on a short range (ocarina) a tone past the top goes an octave down.
     const notes = [];
     let at = t.midi - 1;
     for (const tone of h.layer.tones) {
       at += 1 + mod12(tone.pc - (at + 1));
-      const c = h.cells.find((x) => x.midi === at);
+      const c = h.cells.find((x) => x.midi === at) ?? h.cells.find((x) => x.midi === at - 12);
       if (c) notes.push(toNote(c, [tone.fn === 'R' && 'tonic', tone.guide && 'guide'].filter(Boolean).join(' ')));
     }
+    notes.sort((a, b) => a.midi - b.midi);
     focus = { title: `Over ${chordSymbol(h.layer, state.names)}`, sig: keySig, bars: [{ label: chordSymbol(h.layer, state.names), notes }] };
   }
 
@@ -1150,8 +1251,11 @@ function buildStaves(h, p, chord, nm, syl, { guide = state.guideLine, current = 
     sig: keySig,
     bars: p.layers.map((l, i) => {
       const n = guide ? p.line[i] : (() => {
-        const m = mid - 6 + mod12(l.root.pc - (mid - 6));
-        return { ...l.root, midi: m, sound: m - (state.pitch === 'written' ? h.inst.shift : 0) };
+        const shown = state.pitch === 'written' ? h.inst.shift : 0;
+        // Roots in the octave from F4 (sax) / C5 (ocarina, whose range starts at A4), written.
+        const lo = h.inst.family !== 'sax' ? fam(h.inst).line[0] - h.inst.shift + shown : mid - 6;
+        const m = lo + mod12(l.root.pc - lo);
+        return { ...l.root, midi: m, sound: m - shown };
       })();
       const note = { letter: n.letter, acc: n.acc, octave: octaveOf(n.midi, n.acc), midi: n.midi, sound: n.sound,
         cls: guide ? 'line' : 'tonic', texts: texts(n, keySyl) };
@@ -1175,7 +1279,7 @@ function printSheet() {
     ? solfa(n, hh.keyTonic, { minor: hh.mode.tonic !== 'I', la })
     : solfa(n, hh.tonic, { minor: hh.minor, la }));
   const svg = (s, clef, rows, strip = false) =>
-    staffSvg(layoutStaff({ clef, sig: s.sig, bars: s.bars, labels: rows, noteW: strip ? 48 : undefined }), null, strip);
+    staffSvg(layoutStaff({ clef, sig: s.sig, bars: s.bars, labels: rows, noteW: strip ? stripNote().w : undefined }), null, strip);
 
   const base = buildStaves(h, p, null, nm, sylFor(h, null), { guide: true, current: null });
   const scaleTitle = `${nm(h.tonic)} ${h.scale.id === 'mode' ? modeLabel(h.mode) : h.scale.name.toLowerCase()}`;
@@ -1194,11 +1298,11 @@ function printSheet() {
   if (!sheet) { sheet = document.createElement('div'); sheet.id = 'printsheet'; document.body.appendChild(sheet); }
   sheet.innerHTML = `
     <header>
-      <h1>${esc(inst.name)} — ${esc(nm(h.key))} ${esc(modeLabel(h.mode))} <span>(${written ? 'written' : 'concert'})</span></h1>
-      <p>${written ? `Concert ${esc(nm(h.otherKey))} ${esc(h.mode.name)}` : `Written ${esc(nm(h.otherKey))} ${esc(h.mode.name)} for ${esc(inst.name.toLowerCase())}`}
+      <h1>${esc(instTitle(inst))} — ${esc(nm(h.key))} ${esc(modeLabel(h.mode))} <span>(${written ? 'written' : 'concert'})</span></h1>
+      <p>${written ? `Concert ${esc(nm(h.otherKey))} ${esc(h.mode.name)}` : `Written ${esc(nm(h.otherKey))} ${esc(h.mode.name)} for ${esc(lowName(inst))}`}
         · Progression: ${esc(p.b.mood)} — ${esc(p.b.name)}</p>
     </header>
-    <section><h2>Scale · ${esc(scaleTitle)}</h2>${svg(base.focus, base.clef, base.rows, true)}</section>
+    <section><h2>Scale · ${esc(scaleTitle)}</h2>${svg(base.focus, base.clef, base.rows, hasFingering())}</section>
     <section><h2>Chords · tones to aim for</h2><div class="ps-chords${p.chords.length > 6 ? ' dense' : ''}">${chords}</div></section>
     <section><h2>Lead sheet · guide-tone line</h2>${svg(base.lead, base.clef, base.rows)}</section>
     <footer>Chordfinder</footer>`;
@@ -1216,7 +1320,17 @@ let fingerMidi = null;
 
 /** A fingering diagram in the chosen layout (`state.fingerLayout`): pressed
  *  keys filled. Full size has key names as tooltips and the hand labels. */
-function fingerSvg(keys, { scale = 1, full = false } = {}) {
+function fingerSvg(keys, { scale = 1, full = false, half = [] } = {}) {
+  const f = currentInst().family;
+  if (f === 'ocarina') return holeSvg(ocModel(state.ocModel).diagram, holesOf(state.ocModel), keys, { scale, full, half });
+  if (f === 'recorder') return holeSvg(REC_DIAGRAM, REC_HOLES, keys, { scale, full, half });
+  if (f === 'brass') return valveSvg(keys, { scale, full });
+  if (f === 'trombone') return slideSvg(keys, { scale, full });
+  if (f === 'kalimba') return tineSvg(keys, { scale, full });
+  if (f === 'harmonica') return harpSvg(keys, { scale, full });
+  if (f === 'whistle') return holeSvg(WH_DIAGRAM, WH_HOLES, keys, { scale, full, half });
+  if (f === 'flute') return holeSvg(FL_DIAGRAM, FL_HOLES, keys, { scale, full, half });
+  if (f === 'clarinet') return holeSvg(CL_DIAGRAM, CL_HOLES, keys, { scale, full, half });
   const on = new Set(keys), lay = layoutById(state.fingerLayout);
   const shapes = KEYS.map((k) => {
     const s = lay.keys[k.id], a = `class="fk${on.has(k.id) ? ' on' : ''}"`;
@@ -1231,55 +1345,202 @@ function fingerSvg(keys, { scale = 1, full = false } = {}) {
   return `<g transform="scale(${scale})">${deco}${shapes}</g>`;
 }
 
+/** Valve brass (side view): pressed valve buttons filled and pushed down. */
+function valveSvg(keys, { scale = 1, full = false } = {}) {
+  const d = brassDiagram(), on = new Set(keys);
+  const valves = [VALVE_T, ...VALVES4].filter((v) => d.valves[v.id]).map((v, i) => {
+    const [cx, cy, r] = d.valves[v.id], down = on.has(v.id) ? 5 : 0;
+    const [x, y1, y2] = d.stems[i];
+    return `<line class="vstem" x1="${x}" y1="${y1 + down}" x2="${x}" y2="${y2}"/>`
+      + `<circle class="fk${down ? ' on' : ''}" cx="${cx}" cy="${cy + down}" r="${r}">${full ? `<title>${esc(v.name)}</title>` : ''}</circle>`
+      + `<text class="vnum${down ? ' on' : ''}" x="${cx}" y="${cy + down + 4}">${v.label ?? v.id.slice(1)}</text>`;
+  }).join('');
+  return `<g transform="scale(${scale})"><path class="obody" d="${d.body}"/><path class="vcase" d="${d.deco}"/>${valves}</g>`;
+}
+
+/** Kalimba (17 tines, longest in the middle): the tine to pluck filled,
+ *  number tabs under the bridge. */
+function tineSvg(keys, { scale = 1, full = false } = {}) {
+  const d = KAL_DIAGRAM, on = new Set(keys);
+  const tines = KAL_TINES.map((t) => `<rect class="fk${on.has(t.id) ? ' on' : ''}" x="${t.x}" y="${d.bridge - t.len}" width="7.5" height="${t.len + 6}" rx="3">${full ? `<title>${esc(`${t.tab} · ${OPEN_NAMES[t.midi % 12]}${Math.floor(t.midi / 12) - 1}`)}</title>` : ''}</rect>`).join('');
+  const tabs = full ? KAL_TINES.map((t) => `<text class="ktab${on.has(t.id) ? ' on' : ''}" x="${t.x + 3.75}" y="${d.h - 4}">${t.tab}</text>`).join('') : '';
+  return `<g transform="scale(${scale})"><rect class="obody" x="3" y="${d.top}" width="${d.w - 6}" height="${d.bridge + 10 - d.top}" rx="10"/>`
+    + `<path class="vstem" d="M8 ${d.bridge} H${d.w - 8}"/>${tines}${tabs}</g>`;
+}
+
+/** Harmonica (front): ten holes; the played one filled, an arrow up for
+ *  blow / down for draw, a tick per half step bent, a ring for overblows. */
+function harpSvg(keys, { scale = 1, full = false } = {}) {
+  const d = HARP_DIAGRAM, hole = +(keys[0] ?? '').slice(1) || 0, dir = keys[1];
+  const bend = +(keys.find((k) => /^b\d$/.test(k)) ?? 'b0').slice(1), over = keys.includes('over');
+  const holes = Array.from({ length: 10 }, (_, i) => {
+    const x = d.x(i + 1), on = i + 1 === hole;
+    return `<rect class="fk${on ? ' on' : ''}" x="${x - 6}" y="${d.y - 7}" width="12" height="14" rx="2"/>`
+      + (full ? `<text class="ktab${on ? ' on' : ''}" x="${x}" y="${d.y - 14}">${i + 1}</text>` : '');
+  }).join('');
+  let mark = '';
+  if (hole) {
+    const x = d.x(hole), up = dir === 'blow', y = up ? d.y + 12 : d.y + 12;
+    // Arrow under the hole: up = blow (breathe out), down = draw (breathe in).
+    mark = up ? `<path class="fk on" d="M${x} ${y} l7 12 h-14 Z"/>` : `<path class="fk on" d="M${x} ${y + 12} l7 -12 h-14 Z"/>`;
+    for (let k = 0; k < bend; k++) mark += `<path class="vstem" d="M${x + 10 + k * 5} ${y + 2} v10"/>`;
+    if (over) mark += `<circle class="fk on" cx="${x + 12}" cy="${y + 6}" r="3.5"/>`;
+    if (full) mark += `<text class="ktab on" x="${x}" y="${d.h - 2}">${dir}${bend ? `, bent ${bend}` : ''}${over ? ' (over)' : ''}</text>`;
+  }
+  return `<g transform="scale(${scale})"><rect class="obody" x="3" y="${d.y - 12}" width="${d.w - 6}" height="24" rx="5"/>${holes}${mark}</g>`;
+}
+
+/** Trombone (side view): the slide drawn out to the position; stops 1–7. */
+function slideSvg(keys, { scale = 1, full = false } = {}) {
+  const d = SLIDE_DIAGRAM, n = +(keys[0] ?? 'p1').slice(1), x = d.x(n), y = d.y;
+  const stops = POSITIONS.map((p) => {
+    const cx = d.x(p.n), on = p.n === n;
+    return `<circle class="fk${on ? ' on' : ''}" cx="${cx}" cy="${y + 26}" r="9">${full ? `<title>${esc(p.name)}</title>` : ''}</circle>`
+      + `<text class="vnum${on ? ' on' : ''}" x="${cx}" y="${y + 30}">${p.n}</text>`;
+  }).join('');
+  // Inner slide from the mouthpiece; the outer slide (U bend at its end) pulled out to stop n.
+  return `<g transform="scale(${scale})">`
+    + `<path class="vstem" d="M8 ${y - 12} H${x} M8 ${y + 4} H${x}"/>`
+    + `<rect class="obody" x="${x - 24}" y="${y - 18}" width="34" height="28" rx="10"/>`
+    + `<circle class="fk on" cx="8" cy="${y - 4}" r="4"/>`
+    + `${stops}</g>`;
+}
+
+/** Hole or key diagram (ocarina, recorder, whistle, flute): closed holes filled, holes underneath
+ *  (thumbs; `d.under`, else ids ending in T) dashed. */
+function holeSvg(d, holeList, keys, { scale = 1, full = false, half = [] } = {}) {
+  const on = new Set(keys), halves = new Set(half);
+  const holes = holeList.map((k) => {
+    const e = d.holes[k.id], [cx, cy, r] = e;
+    const under = d.under ? d.under.includes(k.id) : k.id.endsWith('T');
+    const cls = `fk${on.has(k.id) ? ' on' : ''}${under ? ' under' : ''}`;
+    // [x, y, w, h] = a lever or pad (flute), drawn as a rounded bar.
+    if (e.length === 4) return `<rect class="${cls}" x="${e[0]}" y="${e[1]}" width="${e[2]}" height="${e[3]}" rx="3">${full ? `<title>${esc(k.name)}</title>` : ''}</rect>`;
+    const tip = full ? `<title>${esc(k.name)}${halves.has(k.id) ? ' · half covered' : ''}</title>` : '';
+    // Half covered: the left half filled.
+    const fill = halves.has(k.id) ? `<path class="fhalf" d="M${cx} ${cy - r} A${r} ${r} 0 0 0 ${cx} ${cy + r} Z"/>` : '';
+    return `<circle class="${cls}" cx="${cx}" cy="${cy}" r="${r}">${tip}</circle>${fill}`;
+  }).join('');
+  const labels = full
+    ? d.hands.map(([x, y, t]) => `<text class="fhand" x="${x}" y="${y}">${t}</text>`).join('')
+      + (d.caption ? `<text class="fcap" x="${d.caption[0]}" y="${d.caption[1]}">${d.caption[2]}</text>` : '') : '';
+  const deco = d.deco ? `<path class="obody" d="${d.deco}"/>` : '';
+  return `<g transform="scale(${scale})"><path class="obody" d="${d.body}"/>${deco}${labels}${holes}</g>`;
+}
+
+/** The fingering chart of the current family: diagram size and fingerings
+ *  by written MIDI. */
+const fingerDiag = () => ({ ocarina: () => ocModel(state.ocModel).diagram, recorder: () => REC_DIAGRAM, brass: brassDiagram, trombone: () => SLIDE_DIAGRAM, kalimba: () => KAL_DIAGRAM, harmonica: () => HARP_DIAGRAM, whistle: () => WH_DIAGRAM, flute: () => FL_DIAGRAM, clarinet: () => CL_DIAGRAM }[currentInst().family]?.() ?? DIAGRAM);
+/** Valve diagram of the current brass instrument (3 valves, 4 valves, or the double horn's thumb + 3). */
+const brassDiagram = () => valveChart(currentInst()).diagram;
+const fingersFor = (written) => {
+  const inst = currentInst();
+  if (inst.family === 'ocarina') return ocFingerings(written, state.ocModel);
+  if (inst.family === 'recorder') return recFingerings(written, state.recModel, inst.fing ?? 0);
+  if (inst.family === 'brass') return valveChart(inst).fingerings(written);
+  if (inst.family === 'trombone') return tromboneFingerings(written - inst.shift);
+  if (inst.family === 'kalimba') return kalimbaFingerings(written);
+  if (inst.family === 'harmonica') return harpFingerings(written);
+  if (inst.family === 'whistle') return whistleFingerings(written);
+  if (inst.family === 'flute') return fluteFingerings(written, inst.low);
+  if (inst.family === 'clarinet') return clarinetFingerings(written);
+  return fingeringsFor(written);
+};
+/** The fingering panel's title: a kalimba shows which tine, not a fingering. */
+const fingerTitle = () => (currentInst().family === 'kalimba' ? 'Tine' : 'Fingering');
+/** Voices have no fingering chart: no panel, no strip. */
+const hasFingering = () => currentInst().family !== 'voice';
+/** Width per note and diagram scale of the fingering strip under the staff. */
+const stripNote = () => ({ ocarina: { w: 76, sc: 0.36 }, brass: { w: 58, sc: 0.27 }, kalimba: { w: 58, sc: 0.27 }, harmonica: { w: 58, sc: 0.27 }, trombone: { w: 58, sc: 0.27 }, flute: { w: 58, sc: 0.235 } }[currentInst().family] ?? { w: 48, sc: 0.42 });
+
 /** Fingering panel for `fingerMidi`: big diagram, the note in both pitches,
  *  register, and the common alternates. */
 function renderFinger() {
   const el = $('hfinger');
   if (!el) return;
+  el.hidden = !hasFingering();
+  if (el.hidden) return;
   el.classList.toggle('folded', !!state.folded.finger);
+  el.classList.toggle('oc', fingerDiag().w > 150); // wide, low diagrams (ocarina, brass)
   el.style.setProperty('--fz', SCALE_SIZES[state.fingerSize] ?? 1);
-  if (state.folded.finger) { el.innerHTML = panelHead('finger', 'Fingering'); return; }
+  if (state.folded.finger) { el.innerHTML = panelHead('finger', fingerTitle()); return; }
   const chord = hornFocus === null ? null : hornProgression().chords[hornFocus];
   const h = hornModel(chord), inst = h.inst, written = state.pitch === 'written';
   const shown = written ? inst.shift : 0;
-  const mid = 67 - inst.shift + shown; // around written G4
+  const mid = fam(inst).fingerAt - inst.shift + shown; // around written G4 (sax) / G5 (ocarina)
   const cell = h.cells.find((c) => c.midi === fingerMidi)
     ?? h.cells.filter((c) => c.tonic).sort((a, b) => Math.abs(a.midi - mid) - Math.abs(b.midi - mid))[0];
   const w = cell.sound + inst.shift;
-  const [main, ...alts] = fingeringsFor(w);
+  // A kalimba is diatonic: a note off its tines has no fingering.
+  const [main = { keys: [], half: [], tip: null, none: true }, ...alts] = fingersFor(w);
+  const D = fingerDiag(), oc = D.w > 150, holed = inst.family !== 'sax', brass = inst.family === 'brass';
   const nm = (l, a) => formatNote(l, a, state.names);
   const here = `${nm(cell.letter, cell.acc)}${cell.octave}`, there = `${nm(cell.other.letter, cell.other.acc)}${cell.other.octave}`;
-  const reg = REGISTERS.find((r) => r.id === cell.register);
-  el.innerHTML = `${panelHead('finger', 'Fingering', sizeSeg('fingerSize', 'Size of the fingering panel'))}
-    <div class="fmain">
-      <svg class="fdiag" width="${DIAGRAM.w}" height="${DIAGRAM.h}" viewBox="0 0 ${DIAGRAM.w} ${DIAGRAM.h}">${fingerSvg(main.keys, { full: true })}</svg>
+  const reg = fam(inst).registers.find((r) => r.id === cell.register);
+  el.innerHTML = `${panelHead('finger', fingerTitle(), sizeSeg('fingerSize', 'Size of the fingering panel'))}
+    <div class="fmain${oc ? ' oc' : ''}">
+      <svg class="fdiag" width="${D.w}" height="${D.h}" viewBox="0 0 ${D.w} ${D.h}">${fingerSvg(main.keys, { full: true, half: main.half })}</svg>
       <div class="finfo">
         <b>${esc(written ? here : there)}</b>
-        <span>${written ? `written · sounds ${esc(there)}` : `written · sounds ${esc(here)} (concert)`}</span>
+        <span>${!inst.shift ? 'sounds as written' : written ? `written · sounds ${esc(there)}` : `written · sounds ${esc(here)} (concert)`}</span>
         <span class="freg">${esc(reg.tip)}</span>
-        ${main.keys.length ? '' : '<span class="freg">All keys open</span>'}
+        ${main.none ? `<span class="freg fwrap">Not on the kalimba: its tines are tuned to C major. Retune a tine, or pick a key that fits.</span>`
+          : main.keys.length ? '' : `<span class="freg">${brass ? 'Open: no valves' : `All ${holed ? 'holes' : 'keys'} open`}</span>`}
+        ${(inst.family === 'kalimba' || inst.family === 'harmonica') && main.tip ? `<span class="freg fwrap">${esc(main.tip)}</span>` : ''}
+        ${brass ? brassHint(w, main, cell, h, shown) : ''}
+        ${inst.family === 'trombone' ? slideHint(w, main, h, shown) : ''}
         ${alts.length ? `<div class="falts">${alts.map((a) => `<div class="falt" title="${esc(a.tip)}">
-          <svg width="${DIAGRAM.w * 0.45}" height="${DIAGRAM.h * 0.45}">${fingerSvg(a.keys, { scale: 0.45 })}</svg>
+          <svg width="${D.w * 0.45}" height="${D.h * 0.45}">${fingerSvg(a.keys, { scale: 0.45 })}</svg>
           <small>${esc(a.name)}</small></div>`).join('')}</div>` : ''}
       </div>
     </div>`;
 }
 
+/** Brass: the slide tip, and the other notes on the same valves (the lips
+ *  choose among them), named in the shown pitch. */
+function brassHint(w, main, cell, h, shown) {
+  const inst = h.inst, chart = valveChart(inst);
+  const others = chart.same(w).filter((m) => m !== w);
+  const nameOf = (m) => {
+    const c = h.cells.find((x) => x.midi === m - inst.shift + shown);
+    return c ? `${formatNote(c.letter, c.acc, state.names)}${c.octave}` : '';
+  };
+  const p = chart.partial(w, main.keys);
+  return (main.tip ? `<span class="freg fwrap">${esc(main.tip)}</span>` : '')
+    + (others.length ? `<span class="freg fwrap" title="${p ? `On the open note ${esc(nameOf(p))}, lowered by the valves` : ''}">Same valves: ${others.map(nameOf).filter(Boolean).map(esc).join(' · ')} — your lips pick the note</span>` : '');
+}
+
+/** Trombone: the position's tip, and the other notes in the same position. */
+function slideHint(w, main, h, shown) {
+  const inst = h.inst, n = +main.keys[0].slice(1);
+  const others = samePosition(w - inst.shift, n).map((m) => h.cells.find((x) => x.midi === m + shown))
+    .filter(Boolean).map((c) => `${formatNote(c.letter, c.acc, state.names)}${c.octave}`);
+  return `<span class="freg">${esc(POSITIONS[n - 1].name)}</span>`
+    + (main.tip ? `<span class="freg fwrap">${esc(main.tip)}</span>` : '')
+    + (others.length ? `<span class="freg fwrap">Same position: ${others.map(esc).join(' · ')} — your lips pick the note</span>` : '');
+}
+
 const mod12 = (n) => ((n % 12) + 12) % 12;
+
+/** The clef glyph of a laid-out staff (sizes and offsets tuned by eye for Segoe UI Symbol). */
+function clefSvg(g) {
+  const [topLine, , midLine, , botLine] = g.lines;
+  if (g.clef.id === 'treble') return `<text class="sclef" x="6" y="${botLine + g.half * 2.6}" style="font-size:${g.half * 15}px">${g.clef.glyph}</text>`;
+  if (g.clef.id === 'alto') return `<text class="sclef" x="7" y="${midLine + g.half * 4.3}" style="font-size:${g.half * 8.6}px">${g.clef.glyph}</text>`;
+  return `<text class="sclef" x="8" y="${topLine + g.half * 6.2}" style="font-size:${g.half * 8.6}px">${g.clef.glyph}</text>`;
+}
 
 /** SVG for a laid-out staff; `current` highlights that bar; `strip` adds a
  *  small fingering chart under each note. */
 function staffSvg(g, current = null, strip = false, zoom = 1, clickBars = false) {
-  const sc = 0.42, stripY = g.height + 4;
-  const extra = strip ? DIAGRAM.h * sc + 8 : 0;
+  const { sc } = stripNote(), D = fingerDiag(), stripY = g.height + 4;
+  const extra = strip ? D.h * sc + 8 : 0;
   const x0 = 4, x1 = g.width - 2;
   const [topLine, , , , botLine] = g.lines;
   const hl = current !== null && g.barBoxes[current]
     ? `<rect class="sbar-on" x="${g.barBoxes[current].x + 2}" y="${topLine - 22}" width="${g.barBoxes[current].w - 4}" height="${botLine - topLine + 30}" rx="6"/>` : '';
   const lines = g.lines.map((y) => `<line class="sline" x1="${x0}" y1="${y}" x2="${x1}" y2="${y}"/>`).join('');
-  const clef = g.clef.id === 'treble'
-    ? `<text class="sclef" x="6" y="${botLine + g.half * 2.6}" style="font-size:${g.half * 15}px">${g.clef.glyph}</text>`
-    : `<text class="sclef" x="8" y="${topLine + g.half * 6.2}" style="font-size:${g.half * 8.6}px">${g.clef.glyph}</text>`;
+  const clef = clefSvg(g);
   const sig = g.sigGlyphs.map((s) => `<text class="sacc" x="${s.x}" y="${s.y}">${s.glyph}</text>`).join('');
   const bars = g.barlines.map((x, i) => (i === g.barlines.length - 1
     ? `<line class="sline" x1="${x - 4}" y1="${topLine}" x2="${x - 4}" y2="${botLine}"/><line class="sline thick" x1="${x}" y1="${topLine}" x2="${x}" y2="${botLine}"/>`
@@ -1293,8 +1554,8 @@ function staffSvg(g, current = null, strip = false, zoom = 1, clickBars = false)
       <rect class="shit" x="${n.x - 12}" y="${n.y - 9}" width="24" height="18"/>
       ${n.texts.map((t, i) => `<text class="stext${i ? ' syl' : ''}" x="${n.x}" y="${g.textY + i * 14}">${esc(t)}</text>`).join('')}</g>`).join('');
   const minis = strip ? g.notes.map((n) => {
-    const fing = fingeringsFor(n.written)[0];
-    return fing ? `<g class="fmini" data-m="${n.midi}" transform="translate(${n.x - (DIAGRAM.w * sc) / 2} ${stripY})">${fingerSvg(fing.keys, { scale: sc })}</g>` : '';
+    const fing = fingersFor(n.written)[0];
+    return fing ? `<g class="fmini" data-m="${n.midi}" transform="translate(${n.x - (D.w * sc) / 2} ${stripY})">${fingerSvg(fing.keys, { scale: sc, half: fing.half })}</g>` : '';
   }).join('') : '';
   const H = g.height + extra;
   return `<svg class="staff" width="${g.width * zoom}" height="${H * zoom}" viewBox="0 0 ${g.width} ${H}">${hl}${hits}${lines}${clef}${sig}${bars}${labels}${notes}${minis}</svg>`;
@@ -1334,7 +1595,6 @@ function wireHorn() {
     if (n) showFinger(+n.dataset.m);
   };
   $('horn').onclick = (e) => {
-    if (state.practice && e.target.closest('#hquiz') && wireQuiz(e)) return;
     if (segClick(e)) return;
     // Panel fold / scale size: layout only, so playback keeps going.
     const fold = e.target.closest('[data-panel]');
@@ -1405,11 +1665,25 @@ function flashNote(midi) {
   setTimeout(() => el.classList.remove('playing'), 450);
 }
 
-/** The scale from the lowest tonic in range to the highest, and back down. */
+/** The scale from the lowest tonic in range to the highest, and back down.
+ *  With one tonic in range (a short ocarina), every scale note in range. */
 function scaleRun(h) {
   const tonics = h.cells.filter((c) => c.tonic);
-  const up = h.cells.filter((c) => c.inScale && c.midi >= tonics[0].midi && c.midi <= tonics.at(-1).midi);
+  const [lo, hi] = tonics.length > 1 ? [tonics[0].midi, tonics.at(-1).midi] : [-Infinity, Infinity];
+  const up = h.cells.filter((c) => c.inScale && c.midi >= lo && c.midi <= hi);
   return [...up, ...up.slice(0, -1).reverse()];
+}
+
+/** The octave the scale staff and Play it back use: from the tonic (root)
+ *  nearest `mid` whose octave fits in range. On a short range (ocarina)
+ *  where none fits, the top octave of the range, which still holds every
+ *  scale note; `root` is then the tonic inside it. */
+function octaveWindow(h, mid) {
+  const top = h.cells.at(-1).midi;
+  const near = (a, b) => Math.abs(a.midi + 6 - mid) - Math.abs(b.midi + 6 - mid);
+  const fits = h.cells.filter((c) => c.tonic && c.midi + 12 <= top).sort(near)[0];
+  if (fits) return { lo: fits.midi, root: fits };
+  return { lo: top - 12, root: h.cells.filter((c) => c.tonic).sort(near)[0] };
 }
 
 const midiButton = (id, tip) => `<button class="midi" id="${id}" title="${esc(tip)}">
@@ -1424,7 +1698,7 @@ function scaleMidi() {
   return {
     name,
     bytes: melodyToMidi(scaleRun(h).map((c) => ({ midi: c.sound, beats: 0.5 })),
-      { bpm: state.bpm, program: GM_SAX[h.inst.id], name: name.replace(/\.mid$/, '') }),
+      { bpm: state.bpm, program: h.inst.gm, name: name.replace(/\.mid$/, '') }),
   };
 }
 
@@ -1436,7 +1710,7 @@ function lineMidi(p) {
   return {
     name,
     bytes: melodyToMidi(p.line.map((n, i) => ({ midi: n.sound, beats: beats[i], marker: p.chords[i].name })),
-      { bpm: state.bpm, program: GM_SAX[h.inst.id], name: name.replace(/\.mid$/, ''), chords: p.chords, chordBeats: beats }),
+      { bpm: state.bpm, program: h.inst.gm, name: name.replace(/\.mid$/, ''), chords: p.chords, chordBeats: beats }),
   };
 }
 
@@ -1511,7 +1785,9 @@ let gFocus = null;
 // Shapes picked with ◀ ▶, by `${index}:${chord name}` (stale keys are harmless).
 let gAlt = {};
 
-const isGuitar = () => state.fretInst === 'guitar';
+/** Whether the fretted instrument strums chord shapes (guitar, ukulele)
+ *  rather than playing a bass line. */
+const isGuitar = () => !!frettedById(state.fretInst).chords;
 
 const fretModel = (chord = null) => fretboardView({
   instrumentId: state.fretInst, rootPc: state.rootPc, modeId: state.modeId, scaleId: state.hornScale, chord,
@@ -1519,6 +1795,16 @@ const fretModel = (chord = null) => fretboardView({
 
 /** What a note on the neck is labelled with: its name, degree (from the
  *  chord root when a chord is shown) or movable do (Do stays the key's). */
+/** A neck spot's label: the finger number in a position on bowed strings
+ *  (Labels: Fingers), else the note label. */
+function spotLabel(c, v, pos) {
+  if (state.fretLabels === 'fingers' && v.inst.fretless) {
+    const f = fingerNumber(v.inst, pos ?? fretPositions()[0], c);
+    return f === null ? '' : String(f);
+  }
+  return fretLabel(c.note, v);
+}
+
 function fretLabel(n, v) {
   const la = state.minorDo === 'la';
   if (state.fretLabels === 'degrees') return degreeLabel(n, v.tonic);
@@ -1543,12 +1829,13 @@ function guitarProgression() {
   const chords = [model.s.tonic, ...b.chords];
   const pos = currentPosition();
   if (!isGuitar()) return { b, chords, pos, alts: null, pick: null, shapes: null };
-  const led = !pos && state.gVoice === 'led' ? voiceLead(chords) : null;
+  const inst = state.fretInst;
+  const led = !pos && state.gVoice === 'led' ? voiceLead(chords, inst) : null;
   const alts = led ? led.alts : chords.map((c) => {
-    const a = alternates(c);
+    const a = alternates(c, inst);
     if (!pos) return a;
     // The in-position shape joins the list (in neck order) if it isn't there.
-    const s = shapeInPosition(c, pos);
+    const s = shapeInPosition(c, pos, inst);
     const has = a.list.find((v) => shapeText(v) === shapeText(s));
     const list = has ? a.list : [...a.list, s].sort((x, y) => shapePosition(x) - shapePosition(y));
     return { list, best: list.indexOf(has ?? s) };
@@ -1560,8 +1847,9 @@ function guitarProgression() {
 /** Whether a cell lies inside a position's frets on its string. */
 const inPosition = (c, pos) => !pos || (c.fret >= pos.range[c.string][0] && c.fret <= pos.range[c.string][1]);
 
-/** Lowest root on the bass (E1 up), for the bass play-along line. */
-const bassRoot = (c) => 28 + mod(c.pc - 28, 12);
+/** Lowest root from the instrument's lowest string up, for the play-along
+ *  line of instruments without chord shapes (bass, bowed strings). */
+const bassRoot = (c) => { const low = frettedById(state.fretInst).strings[0]; return low + mod(c.pc - low, 12); };
 
 // Neck geometry (SVG units). Frets have equal widths so labels fit everywhere.
 const NECK = { left: 30, open: 38, fret: 54, top: 20, gap: 30, right: 12 };
@@ -1569,42 +1857,40 @@ const OPEN_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A'
 
 /** The neck with the scale (or a chord's chord-scale and tones); `shape`
  *  rings the notes of a guitar shape. */
-function neckSvg(v, shape = null, pos = null, practice = null) {
+function neckSvg(v, shape = null, pos = null) {
   const n = v.inst.strings.length, G = NECK;
   const nut = G.left + G.open, end = nut + FRETS * G.fret;
   const W = end + G.right, H = G.top + (n - 1) * G.gap + 36;
   const X = (x) => (state.lefty ? W - x : x);
   const sy = (s) => G.top + (n - 1 - s) * G.gap; // high string on top
   const fx = (f) => (f === 0 ? G.left + G.open / 2 : nut + (f - 0.5) * G.fret);
+  // Banjo: the short 5th string starts at its peg on the 5th fret.
+  const short = v.inst.short ?? 0;
+  const fxs = (s, f) => (short && s === 0 && f === 0 ? nut + short * G.fret - 12 : fx(f));
   const yTop = sy(n - 1), yBot = sy(0), mid = (yTop + yBot) / 2;
   const board = `<rect class="board" x="${Math.min(X(nut), X(end))}" y="${yTop - 8}" width="${end - nut}" height="${yBot - yTop + 16}" rx="3"/>`;
-  const inlays = INLAYS.map((f) => (f === 12
+  // Bowed strings: no frets or dots; beginners' finger tapes in 1st position.
+  const fretless = !!v.inst.fretless;
+  const tapes = (v.inst.tapes ?? []).map((f) => `<line class="tape" x1="${X(fx(f))}" y1="${yTop - 8}" x2="${X(fx(f))}" y2="${yBot + 8}"/>`).join('');
+  const inlays = fretless ? tapes : INLAYS.map((f) => (f === 12
     ? [mid - G.gap, mid + G.gap].map((y) => `<circle class="inlay" cx="${X(fx(f))}" cy="${y}" r="5"/>`).join('')
     : `<circle class="inlay" cx="${X(fx(f))}" cy="${mid}" r="5"/>`)).join('');
-  const frets = Array.from({ length: FRETS }, (_, i) => {
+  const frets = fretless ? '' : Array.from({ length: FRETS }, (_, i) => {
     const x = X(nut + (i + 1) * G.fret);
     return `<line class="fret" x1="${x}" y1="${yTop - 8}" x2="${x}" y2="${yBot + 8}"/>`;
   }).join('');
   const nutLine = `<line class="nut" x1="${X(nut)}" y1="${yTop - 9}" x2="${X(nut)}" y2="${yBot + 9}"/>`;
   const strings = v.inst.strings.map((open, s) =>
-    `<line class="str${practice?.string === s ? ' ask' : ''}" x1="${X(G.left + 6)}" y1="${sy(s)}" x2="${X(end)}" y2="${sy(s)}" style="stroke-width:${(1 + (n - 1 - s) * 0.35).toFixed(2)}"/>`
+    `<line class="str" x1="${X(short && s === 0 ? nut + short * G.fret - 12 : G.left + 6)}" y1="${sy(s)}" x2="${X(end)}" y2="${sy(s)}" style="stroke-width:${(1 + (n - 1 - s) * 0.35).toFixed(2)}"/>`
     + `<text class="sname" x="${X(G.left - 14)}" y="${sy(s)}">${OPEN_NAMES[open % 12]}</text>`).join('');
   const nums = Array.from({ length: FRETS + 1 }, (_, f) =>
     `<text class="fnum${INLAYS.includes(f) ? ' mark' : ''}" x="${X(fx(f))}" y="${yBot + 25}">${f}</text>`).join('');
   const inShape = (c) => shape && shape.frets[c.string] === c.fret;
-  if (practice) {
-    // Practice: no notes shown; clickable spots (frets 0–12) and marks.
-    const beyond = `<rect class="beyond" x="${Math.min(X(nut + PRACTICE_FRETS * G.fret), X(end))}" y="${yTop - 9}" width="${(FRETS - PRACTICE_FRETS) * G.fret}" height="${yBot - yTop + 18}"/>`;
-    const hits = practice.targets ? v.inst.strings.flatMap((open, s) => Array.from({ length: PRACTICE_FRETS + 1 }, (_, f) =>
-      `<circle class="ftarget" data-s="${s}" data-f="${f}" data-m="${open + f}" cx="${X(fx(f))}" cy="${sy(s)}" r="13"/>`)).join('') : '';
-    const marks = practice.marks.map((m) => `<g class="fnote qmark ${m.cls}" data-m="${v.inst.strings[m.string] + m.fret}" data-s="${m.string}" data-f="${m.fret}" transform="translate(${X(fx(m.fret))} ${sy(m.string)})"><circle r="12"/><text>${esc(m.label)}</text></g>`).join('');
-    return `<svg class="neck" id="neck" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(v.inst.name)} neck">${board}${inlays}${frets}${nutLine}${strings}${nums}${beyond}${hits}${marks}</svg>`;
-  }
   const notes = v.strings.flatMap((s) => s.cells.filter((c) => c.note).map((c) => {
     const pass = v.layer && !c.tone;
     const cls = `fnote${c.tonic ? ' tonic' : ''}${c.blue ? ' blue' : ''}${c.tone ? ' tone' : ''}${pass ? ' pass' : ''}${inPosition(c, pos) ? '' : ' out'}`;
-    return `<g class="${cls}" data-m="${c.midi}" data-s="${c.string}" data-f="${c.fret}" transform="translate(${X(fx(c.fret))} ${sy(c.string)})">`
-      + `${inShape(c) ? '<circle class="ring" r="15.5"/>' : ''}<circle r="${pass ? 9.5 : 12}"/><text>${esc(fretLabel(c.note, v))}</text></g>`;
+    return `<g class="${cls}" data-m="${c.midi}" data-s="${c.string}" data-f="${c.fret}" transform="translate(${X(fxs(c.string, c.fret))} ${sy(c.string)})">`
+      + `${inShape(c) ? '<circle class="ring" r="15.5"/>' : ''}<circle r="${pass ? 9.5 : 12}"/><text>${esc(spotLabel(c, v, pos))}</text></g>`;
   })).join('');
   return `<svg class="neck" id="neck" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(v.inst.name)} neck">${board}${inlays}${frets}${nutLine}${strings}${nums}${notes}</svg>`;
 }
@@ -1634,20 +1920,16 @@ function renderGuitar() {
   $('keyFeel').title = $('keyFeel').textContent;
 
   $('gbar').innerHTML = `
-    ${seg('gPractice', [[false, 'Explore'], [true, 'Practice', 'Find and name notes on the neck, and tune your strings']])}
-    <select id="finst" class="select" aria-label="Instrument">${FRETTED.map((i) =>
-      `<option value="${i.id}"${i.id === v.inst.id ? ' selected' : ''}>${esc(i.name)}</option>`).join('')}</select>
     <div class="hoptwrap">
       <button class="hoptbtn${gOptsOpen ? ' open' : ''}" id="goptbtn" aria-expanded="${gOptsOpen}">Options ▾</button>
       <div class="hopts"${gOptsOpen ? '' : ' hidden'}>
-        <div class="hfield"><span>Labels</span>${seg('fretLabels', [['names', 'Names'], ['degrees', '1 2 ♭3', 'Scale degrees (from the chord root when a chord is shown)'], ['solfa', 'Do Re Mi', 'Movable do: Do is the key’s tonic']])}</div>
+        <div class="hfield"><span>Labels</span>${seg('fretLabels', [['names', 'Names'], ['degrees', '1 2 ♭3', 'Scale degrees (from the chord root when a chord is shown)'], ['solfa', 'Do Re Mi', 'Movable do: Do is the key’s tonic'],
+          ...(v.inst.fretless ? [['fingers', '0 1 2 3', 'Finger numbers in the chosen position (position 1 on the whole neck); 0 = open string']] : [])])}</div>
         ${state.fretLabels === 'names' ? `<div class="hfield"><span>Note names</span>${seg('names', [['letters', 'C D E'], ['dutch', 'Cis Bes', 'Dutch: Cis, Bes, Es, As'], ['fixed', 'Do Re Mi', 'Fixed do: Do is always C']])}</div>` : ''}
         ${state.fretLabels === 'solfa' ? `<div class="hfield"><span>Minor keys</span>${seg('minorDo', [['do', 'Do-based', 'Minor tonic is Do (♭3 = Me)'], ['la', 'La-based', 'Minor tonic is La']])}</div>` : ''}
         <div class="hfield"><span>Neck</span>${seg('lefty', [[false, 'Right-handed'], [true, 'Left-handed', 'Mirror the neck: nut on the right']])}</div>
       </div>
     </div>`;
-  $('finst').onchange = (e) => update({ fretInst: e.target.value });
-  if (state.gPractice) return renderFretQuiz(v);
 
   const branches = model.tree.branches.map((b) =>
     `<option value="${b.id}"${b.id === p.b.id ? ' selected' : ''}>${esc(b.mood)} — ${esc(b.name)}</option>`).join('');
@@ -1687,6 +1969,7 @@ function renderGuitar() {
     <div class="hplay">
       ${metroButton()}<button class="play" id="galong" title="The progression on a loop, from the chord shown · Space">${gAlong ? '■ Stop' : '▶ Play'}</button>
       <button class="mic" id="gplay" title="Up and down the scale shown">${gPlaying ? '■ Stop' : '▶ Play scale'}</button>
+      <button class="mic${micOn() ? ' on' : ''}" id="gmic" title="Tuner: play one open string at a time. Nothing is recorded or saved.">${micOn() ? '● Tuner on' : '🎤 Tune strings'}</button>
       <div class="hfield inline"><span>Position</span>${seg('gPos', [[0, 'Whole neck'], ...positions.map((x) =>
         [x.n, String(x.n), `Frets ${x.lo}–${x.hi}: ${positions.length === 5 ? 'two' : 'three'} notes per string${x.n === 1 ? ', starting on the root' : ''}`])])}</div>
       ${!isGuitar() ? '' : p.pos ? '<div class="hfield inline"><span>Shapes</span><em class="gnote">in position</em></div>'
@@ -1700,7 +1983,7 @@ function renderGuitar() {
       ${state.strum === 'custom' ? customStrumControls() : `<span class="gpattip">${esc(currentStrum().tip)}</span>`}
       ${midiButton('gmidi', 'Drag into your DAW: this progression strummed with this pattern, one pass (guitar sound)')}
     </div>` : ''}
-    <div class="gmain">${card}<div class="neckbox">${neckSvg(v, shape, p.pos)}</div></div>
+    <div class="gmain">${gTunerHtml(v.inst)}${card}<div class="neckbox">${neckSvg(v, shape, p.pos)}</div></div>
     <div class="gstaves">${guitarStaves(v, p, chord, shape)}</div>
     <div class="gkey">${legend}
       ${p.pos ? `<span><svg width="16" height="16"><circle cx="8" cy="8" r="7" class="k-out"/></svg>outside position ${p.pos.n}</span>` : ''}
@@ -1722,11 +2005,15 @@ function renderGuitar() {
 /** Staff + tab for the guitar view: the focus (a position of the scale, or
  *  the chord: its shape and then note by note; on bass an arpeggio) and the
  *  progression (guitar shapes, or bass roots), one bar per chord. Written
- *  pitch: treble clef (bass clef on bass) with an 8 below. */
+ *  pitch: treble clef (bass clef on bass) with an 8 below; the ukulele is
+ *  written at pitch, so no 8. */
 function guitarStaves(v, p, chord, shape) {
   const bass = !isGuitar();
-  const clef = bass ? 'bass' : 'treble';
-  const span = bass ? [-2, 12] : [-7, 10];
+  const clef = v.inst.clef ?? (bass ? 'bass' : 'treble');
+  // Fixed ledger room down to the lowest open string (B on 5-string bass, 7-string, baritone).
+  const lowB = v.inst.strings[0] % 12 === 11;
+  const span = v.inst.fretless ? [{ violin: -5, viola: -3, cello: -4 }[v.inst.id] ?? -2, 12]
+    : bass ? [lowB ? -5 : -2, 12] : [lowB ? -10 : -7, 10];
   const keySig = keySignature(v.key, v.mode.id);
   const tabNote = (n, stack = false) => ({ ...n, stack, texts: [], cls: [n.tonic && 'tonic', n.blue && 'blue'].filter(Boolean).join(' ') });
   let focus;
@@ -1735,7 +2022,7 @@ function guitarStaves(v, p, chord, shape) {
     focus = { title: `${chord.name} · the shape, then note by note`, sig: keySig,
       bars: [{ label: chord.name, notes: notes.map((n, i) => tabNote(n, i > 0)) }, { notes: notes.map((n) => tabNote(n)) }] };
   } else if (chord) {
-    focus = { title: `${chord.name} · chord tones`, sig: keySig, bars: [{ label: chord.name, notes: bassArpeggio(v.layer).map((n) => tabNote(n)) }] };
+    focus = { title: `${chord.name} · chord tones`, sig: keySig, bars: [{ label: chord.name, notes: bassArpeggio(v.layer, v.inst.strings, v.inst.written).map((n) => tabNote(n)) }] };
   } else {
     const pos = p.pos ?? fretPositions()[0];
     const solo = v.scale.id !== 'mode';
@@ -1748,18 +2035,18 @@ function guitarStaves(v, p, chord, shape) {
     title: bass ? 'Progression · roots' : 'Progression · shapes',
     sig: keySig,
     bars: p.chords.map((c, i) => ({ label: c.name, notes: bass
-      ? [tabNote(bassArpeggio(layers[i])[0])]
+      ? [tabNote(bassArpeggio(layers[i], v.inst.strings, v.inst.written)[0])]
       : shapeTab(p.shapes[i], layers[i]).map((n, j) => tabNote(n, j > 0)) })),
   };
   return [focus, lead].map((s, i) => {
     const g = layoutStaff({ clef, sig: s.sig, bars: s.bars, span });
-    return `<div class="staffbox"><h4>${esc(s.title)}</h4>${tabStaffSvg(g, v.inst.strings.length, i === 1 ? gFocus : null, i === 1)}</div>`;
+    return `<div class="staffbox"><h4>${esc(s.title)}</h4>${tabStaffSvg(g, v.inst.strings.length, i === 1 ? gFocus : null, i === 1, v.inst.written)}</div>`;
   }).join('');
 }
 
 /** A staff (from layoutStaff) with a tab staff under it; notes and fret
  *  numbers carry data-m (sounding MIDI), data-s and data-f (string, fret). */
-function tabStaffSvg(g, n, current, clickBars = false) {
+function tabStaffSvg(g, n, current, clickBars = false, written = 12) {
   const gap = 10, tabTop = g.height + 10, tabH = (n - 1) * gap, H = tabTop + tabH + 10;
   const x0 = 4, x1 = g.width - 2;
   const [topLine, , , , botLine] = g.lines;
@@ -1768,9 +2055,8 @@ function tabStaffSvg(g, n, current, clickBars = false) {
   const hl = box ? `<rect class="sbar-on" x="${box.x + 2}" y="${topLine - 22}" width="${box.w - 4}" height="${tabTop + tabH - topLine + 30}" rx="6"/>` : '';
   const lines = g.lines.map((y) => `<line class="sline" x1="${x0}" y1="${y}" x2="${x1}" y2="${y}"/>`).join('')
     + Array.from({ length: n }, (_, s) => `<line class="sline" x1="${x0}" y1="${sy(s)}" x2="${x1}" y2="${sy(s)}"/>`).join('');
-  const clef = g.clef.id === 'treble'
-    ? `<text class="sclef" x="6" y="${botLine + g.half * 2.6}" style="font-size:${g.half * 15}px">${g.clef.glyph}</text><text class="s8" x="17" y="${botLine + g.half * 5.4}">8</text>`
-    : `<text class="sclef" x="8" y="${topLine + g.half * 6.2}" style="font-size:${g.half * 8.6}px">${g.clef.glyph}</text><text class="s8" x="16" y="${botLine + g.half * 3.2}">8</text>`;
+  const clef = clefSvg(g) + (!written ? '' : g.clef.id === 'treble'
+    ? `<text class="s8" x="17" y="${botLine + g.half * 5.4}">8</text>` : `<text class="s8" x="16" y="${botLine + g.half * 3.2}">8</text>`);
   const tab = ['T', 'A', 'B'].map((t, i) => `<text class="stab" x="16" y="${tabTop + tabH / 2 + (i - 1) * Math.min(12, tabH / 3)}">${t}</text>`).join('');
   const sig = g.sigGlyphs.map((s) => `<text class="sacc" x="${s.x}" y="${s.y}">${s.glyph}</text>`).join('');
   const bar = (x, y0, y1, last) => (last
@@ -1886,11 +2172,13 @@ function strumMidi(p) {
   const pat = currentStrum(), beats = alongBeats(p.chords.length);
   const events = strumProgression(pat, p.shapes.map(voicingMidi), beats);
   const starts = beats.map((_, i) => beats.slice(0, i).reduce((a, b) => a + b, 0));
-  const name = midiFileName(`${model.s.key.name} ${MODES.find((m) => m.id === state.modeId).name}`, p.b.name, `${pat.name} guitar`);
+  const uke = state.fretInst.startsWith('ukulele');
+  const name = midiFileName(`${model.s.key.name} ${MODES.find((m) => m.id === state.modeId).name}`, p.b.name, `${pat.name} ${frettedById(state.fretInst).name.toLowerCase()}`);
   return {
     name,
     bytes: notesToMidi(strumNotes(events), {
-      bpm: state.bpm, program: GM_GUITAR, name: name.replace(/\.mid$/, ''),
+      // GM has no ukulele: nylon guitar.
+      bpm: state.bpm, program: uke ? 24 : state.fretInst === 'banjo' ? 105 : GM_GUITAR, name: name.replace(/\.mid$/, ''),
       markers: p.chords.map((c, i) => ({ at: starts[i], text: c.name })),
     }),
   };
@@ -1912,7 +2200,7 @@ function wireGuitar() {
     if (gOptsOpen && !e.target.closest('.hoptwrap')) { gOptsOpen = false; renderGuitar(); }
   });
   $('gview').onclick = (e) => {
-    if (state.gPractice && fretQuizClick(e)) return;
+    if (e.target.closest('#gmic')) return micOn() ? gMicOff() : gMicStart();
     if (segClick(e)) return;
     if (customStrumClick(e)) return;
     if (e.target.closest('#galong')) return gAlong ? stopGuitar() : playGuitarAlong();
@@ -2025,74 +2313,14 @@ function stopGuitar() {
   if (a) a.textContent = '▶ Play';
 }
 
-// ------------------------------------------------------------ guitar practice
+// ------------------------------------------------------------ string tuner
 
-// The current question ({ key, q, answered }), the tuner's heard note and error.
-let gQuiz = null, gHeard = null, gMicErr = null, gResetArmed = 0;
-const gLevel = () => state.gLevels?.[state.gDrill] ?? 0;
-const gStatsKey = () => `g${state.gDrill}:${state.fretInst}:${gLevel()}`;
+// The tuner's heard note and error.
+let gHeard = null, gMicErr = null;
 
 /** "low E", "A", … "high E" (guitar); plain names on bass. */
 const stringWord = (inst, s) => (inst.id === 'guitar' && (s === 0 || s === inst.strings.length - 1)
   ? `${s === 0 ? 'low' : 'high'} E` : OPEN_NAMES[inst.strings[s] % 12]);
-
-function renderFretQuiz(v) {
-  const inst = v.inst, d = fretDrillById(state.gDrill), lv = gLevel();
-  const key = `${d.id}:${lv}:${inst.id}`;
-  if (!gQuiz || gQuiz.key !== key) gQuiz = { key, q: makeFretQuestion({ drill: d.id, level: lv, instrumentId: inst.id, prev: gQuiz?.q }), answered: null };
-  const q = gQuiz.q, st = quizStats[gStatsKey()] ?? emptyStats(), acc = accuracy(st);
-  const done = gQuiz.answered !== null, ok = done && isFretRight(q, gQuiz.answered);
-  const str = `${stringWord(inst, q.string)} string`;
-  $('keyTitle').textContent = `${inst.name} — practice`;
-  $('keyFeel').textContent = `${d.name}: ${FRET_LEVELS[lv].tip.toLowerCase()} · frets 0–${PRACTICE_FRETS}`;
-  $('keyFeel').title = $('keyFeel').textContent;
-
-  const prompt = q.drill === 'find'
-    ? `Find <b>${esc(pcName(q.pc))}</b> on the ${esc(str)}`
-    : `Which note is marked? <small class="qsub">${esc(str)}</small>`;
-  const opts = q.drill !== 'name' ? '' : q.options.map((o, i) => {
-    const cls = !done ? '' : o.id === q.answer ? ' right' : o.id === gQuiz.answered ? ' wrong' : ' dim';
-    return `<button class="qopt${cls}" data-qa="${o.id}"><kbd>${i < 9 ? i + 1 : i === 9 ? 0 : ''}</kbd>${esc(o.label)}</button>`;
-  }).join('');
-  const where = q.drill === 'find'
-    ? `${pcName(q.pc)} is at fret ${q.answers.join(' and ')} on the ${str}`
-    : `it’s ${pcName(q.pc)} (${str}, fret ${q.fret})`;
-  const feedback = !done ? '' : `<div class="qfeed ${ok ? 'ok' : 'bad'}">${ok ? '✓ Right' : '✗ Not quite'} — ${esc(where)}
-    <button class="play" id="qnext">Next <kbd>Space</kbd></button></div>`;
-
-  // Marks on the neck: the asked spot, the answers, a wrong click.
-  const marks = [];
-  if (q.drill === 'find') {
-    if (done) {
-      if (!ok) marks.push({ string: gQuiz.answered.string, fret: gQuiz.answered.fret, cls: 'wrong',
-        label: OPEN_NAMES[mod(inst.strings[gQuiz.answered.string] + gQuiz.answered.fret, 12)] });
-      for (const f of q.answers) marks.push({ string: q.string, fret: f, cls: 'right', label: OPEN_NAMES[q.pc] });
-    }
-  } else {
-    marks.push({ string: q.string, fret: q.fret, cls: done ? (ok ? 'right' : 'wrong') : 'ask', label: done ? OPEN_NAMES[q.pc] : '?' });
-  }
-  const practice = { marks, targets: q.drill === 'find' && !done, string: q.string };
-
-  $('gview').innerHTML = `
-    <div class="quiz">
-      <div class="qhead">
-        ${seg('gDrill', FRET_DRILLS.map((x) => [x.id, x.name]))}
-        <div class="seg qlevels">${FRET_LEVELS.map((l, i) => `<button data-qlevel="${i}" class="${i === lv ? 'on' : ''}" title="${esc(l.tip)}">${i + 1} · ${esc(l.name)}</button>`).join('')}</div>
-      </div>
-      <p class="qblurb">${esc(d.blurb)}</p>
-      <div class="qscore">
-        <span>Streak <b>${st.streak}</b></span><span>Best <b>${st.best}</b></span>
-        <span>Last ${st.recent.length || 20}: <b>${acc === null ? '—' : `${acc}%`}</b></span><span>${st.total} answered</span>
-        <button class="link" id="qreset">${gResetArmed > Date.now() ? 'Sure? Click again' : 'Reset'}</button>
-        ${ready(st) && lv < FRET_LEVELS.length - 1 ? `<button class="qready" data-qlevel="${lv + 1}">90%+ — try level ${lv + 2} →</button>` : ''}
-      </div>
-      <div class="qcard"><div class="qplay"><span class="qprompt">${prompt}</span></div>${opts ? `<div class="qopts">${opts}</div>` : ''}${feedback}</div>
-    </div>
-    <div class="hplay">
-      <button class="mic${micOn() ? ' on' : ''}" id="gmic" title="Tuner: play one open string at a time. Nothing is recorded or saved.">${micOn() ? '● Tuner on' : '🎤 Tune strings'}</button>
-    </div>
-    <div class="gmain">${gTunerHtml(inst)}<div class="neckbox">${neckSvg(v, null, null, practice)}</div></div>`;
-}
 
 /** The string tuner: the nearest open string and how far off it is. */
 function gTunerHtml(inst) {
@@ -2119,7 +2347,7 @@ async function gMicStart() {
   try {
     await startMic({
       minHz: freqOf(inst.strings[0] - 3), maxHz: freqOf(inst.strings.at(-1) + 15),
-      size: inst.id === 'bass' ? 4096 : 2048, // bass low E (41 Hz) needs the longer window
+      size: inst.strings[0] < 33 ? 4096 : 2048, // bass low E (41 Hz) / B (31 Hz) needs the longer window
       onFrame: (s) => {
         gHeard = s;
         const box = document.querySelector('.gtuner');
@@ -2141,203 +2369,6 @@ function gMicOff() {
   renderGuitar();
 }
 
-/** Answers the current question (a clicked spot, or an option id). */
-function answerFret(a) {
-  if (!gQuiz || gQuiz.answered !== null) return;
-  const q = gQuiz.q, inst = FRETTED.find((i) => i.id === state.fretInst) ?? FRETTED[0];
-  gQuiz.answered = a;
-  quizStats[gStatsKey()] = record(quizStats[gStatsKey()], isFretRight(q, a));
-  saveQuiz();
-  playNote(q.drill === 'find' ? inst.strings[a.string] + a.fret : inst.strings[q.string] + q.fret);
-  renderGuitar();
-}
-
-function nextFretQ() {
-  if (!gQuiz) return;
-  gQuiz = { key: gQuiz.key, q: makeFretQuestion({ drill: state.gDrill, level: gLevel(), instrumentId: state.fretInst, prev: gQuiz.q }), answered: null };
-  renderGuitar();
-}
-
-/** Clicks in practice mode; true when handled. */
-function fretQuizClick(e) {
-  const t = e.target;
-  if (segClick(e)) return true;
-  const lvl = t.closest('[data-qlevel]');
-  if (lvl) { update({ gLevels: { ...state.gLevels, [state.gDrill]: +lvl.dataset.qlevel } }); return true; }
-  if (t.closest('#gmic')) { micOn() ? gMicOff() : gMicStart(); return true; }
-  if (t.closest('#qnext')) { nextFretQ(); return true; }
-  if (t.closest('#qreset')) {
-    if (gResetArmed > Date.now()) { delete quizStats[gStatsKey()]; saveQuiz(); gResetArmed = 0; } else gResetArmed = Date.now() + 3000;
-    renderGuitar();
-    return true;
-  }
-  const a = t.closest('[data-qa]');
-  if (a) { answerFret(a.dataset.qa); return true; }
-  const tg = t.closest('.ftarget');
-  if (tg) { answerFret({ string: +tg.dataset.s, fret: +tg.dataset.f }); return true; }
-  const n = t.closest('.fnote');
-  if (n) playNote(+n.dataset.m);
-  return true;
-}
-
-// ------------------------------------------------------------ practice drills
-
-const QUIZ_STORE = 'chordfinder:quiz';
-let quizStats = (() => { try { return JSON.parse(localStorage.getItem(QUIZ_STORE)) ?? {}; } catch { return {}; } })();
-const saveQuiz = () => { try { localStorage.setItem(QUIZ_STORE, JSON.stringify(quizStats)); } catch { /* storage unavailable */ } };
-
-// The current question and what was answered; `sig` notes the settings it
-// was made for, so a re-render only makes a new one when they change.
-let quiz = { q: null, answered: null, sig: '' };
-let resetArmed = 0;
-
-const quizLevel = () => state.levels?.[state.drill] ?? 0;
-const statsKey = () => `${state.drill}:${quizLevel()}`;
-const quizSig = () => [state.drill, quizLevel(), state.rootPc, state.modeId, state.instrument, state.minorDo].join(':');
-
-function newQuestion(play = true) {
-  stop();
-  quiz = {
-    q: makeQuestion({
-      drill: state.drill, level: quizLevel(), rootPc: state.rootPc, modeId: state.modeId,
-      instrumentId: state.instrument, la: state.minorDo === 'la', prev: quiz.q?.answer,
-    }),
-    answered: null, sig: quizSig(),
-  };
-  renderQuiz();
-  if (play) playQuestion();
-}
-
-function playQuestion() {
-  const q = quiz.q;
-  if (!q) return;
-  stop();
-  if (q.drill === 'degree') playSequence(q.cadence, 104, [1, 1, 1, 2], () => {}, () => playNote(q.target, 1.3));
-  else if (q.drill === 'tone') playOver(q.chord, q.target);
-  else playNote(q.target, 1); // reading: only on request or after answering
-}
-
-function answerQuiz(id) {
-  const q = quiz.q;
-  if (!q || quiz.answered !== null) return;
-  const ok = isRight(q, id);
-  quiz.answered = id;
-  quizStats[statsKey()] = record(quizStats[statsKey()], ok);
-  saveQuiz();
-  renderQuiz();
-  // Let her hear the answer: degrees walk home to Do.
-  if (q.drill === 'degree') playLine(q.resolve, 150, () => {}, () => {});
-  else if (q.drill === 'tone') playOver(q.chord, q.target, 0.5);
-  else playNote(q.target, 1);
-}
-
-function renderQuiz() {
-  const el = $('hquiz');
-  if (!el) return;
-  if (!quiz.q || quiz.sig !== quizSig()) {
-    // Settings changed (or first time): fresh question, played on the next click.
-    quiz = { q: null, answered: null, sig: '' };
-    quiz.q = makeQuestion({
-      drill: state.drill, level: quizLevel(), rootPc: state.rootPc, modeId: state.modeId,
-      instrumentId: state.instrument, la: state.minorDo === 'la',
-    });
-    quiz.sig = quizSig();
-  }
-  const q = quiz.q, d = drillById(state.drill), lv = quizLevel(), st = quizStats[statsKey()] ?? emptyStats();
-  const acc = accuracy(st), done = quiz.answered !== null, ok = done && isRight(q, quiz.answered);
-  const nm = (n) => formatNote(n.letter, n.acc, state.names);
-  const optLabel = (o) => (q.drill === 'read' ? esc(nm(o)) : `${esc(o.label)}${o.sub ? `<small>${esc(o.sub)}</small>` : ''}`);
-  const rightOpt = q.options.find((o) => o.id === q.answer);
-  const opts = q.options.map((o, i) => {
-    const cls = !done ? '' : o.id === q.answer ? ' right' : o.id === quiz.answered ? ' wrong' : ' dim';
-    return `<button class="qopt${cls}" data-qa="${esc(String(o.id))}"><kbd>${i < 9 ? i + 1 : i === 9 ? 0 : ''}</kbd>${optLabel(o)}</button>`;
-  }).join('');
-
-  let stage = '';
-  if (q.drill === 'read') {
-    const n = { letter: q.note.letter, acc: q.note.acc, octave: q.note.octave, midi: q.written, sound: q.target, cls: done ? (ok ? 'guide' : 'tonic') : '', texts: done ? [nm(q.note)] : [] };
-    const g = layoutStaff({ clef: 'treble', sig: keySignature(q.key, state.modeId), bars: [{ notes: [n] }], labels: 1 });
-    stage = `<div class="qstaff">${staffSvg(g)}</div>
-      <div class="qmic">${micOn()
-        ? `<span class="qheard">${heard ? `🎤 You’re playing <b>${esc(writtenName(heard.midi))}</b>` : '🎤 Play the note on your sax…'}</span> <button class="link" id="qmic">mic off</button>`
-        : '<button class="mic" id="qmic">🎤 Answer by playing</button>'}</div>`;
-  } else {
-    stage = `<div class="qplay"><button class="play" id="qreplay">▶ Replay <kbd>R</kbd></button>
-      <span class="qprompt">${q.drill === 'degree' ? 'Which note was that?' : 'Which chord tone was on top?'}</span></div>`;
-  }
-  const feedback = !done ? '' : `<div class="qfeed ${ok ? 'ok' : 'bad'}">${ok ? '✓ Right' : '✗ Not quite'} — ${q.drill === 'read'
-    ? `it’s ${esc(nm(q.note))}${q.note.octave}`
-    : q.drill === 'degree' ? `it was ${esc(rightOpt.label)} (${esc(rightOpt.sub)})` : `it was the ${esc(rightOpt.label.toLowerCase())} of ${esc(q.chord.name)}`}
-    <button class="play" id="qnext">Next <kbd>Space</kbd></button></div>`;
-
-  el.innerHTML = `
-    <div class="qhead">
-      <div class="seg" data-set="drill">${DRILLS.map((x) => `<button data-v="${x.id}" class="${x.id === d.id ? 'on' : ''}">${esc(x.name)}</button>`).join('')}</div>
-      <div class="seg qlevels">${d.levels.map((l, i) => `<button data-qlevel="${i}" class="${i === lv ? 'on' : ''}">${i + 1} · ${esc(l.name)}</button>`).join('')}</div>
-    </div>
-    <p class="qblurb">${esc(d.blurb)}</p>
-    <div class="qscore">
-      <span>Streak <b>${st.streak}</b></span><span>Best <b>${st.best}</b></span>
-      <span>Last ${st.recent.length || 20}: <b>${acc === null ? '—' : `${acc}%`}</b></span><span>${st.total} answered</span>
-      <button class="link" id="qreset">${resetArmed > Date.now() ? 'Sure? Click again' : 'Reset'}</button>
-      ${ready(st) && lv < d.levels.length - 1 ? `<button class="qready" data-qlevel="${lv + 1}">90%+ — try level ${lv + 2} →</button>` : ''}
-    </div>
-    <div class="qcard">${stage}<div class="qopts">${opts}</div>${feedback}</div>`;
-}
-
-/** Name of a concert MIDI note in written pitch for the current sax. */
-function writtenName(concert) {
-  const m = concert + currentInst().shift;
-  const c = hornView({ instrumentId: state.instrument, pitch: 'written', rootPc: state.rootPc, modeId: state.modeId }).cells.find((x) => x.midi === m);
-  return c ? `${formatNote(c.letter, c.acc, state.names)}${c.octave}` : '—';
-}
-
-function wireQuiz(e) {
-  const t = e.target;
-  const lvl = t.closest('[data-qlevel]');
-  if (lvl) { update({ levels: { ...state.levels, [state.drill]: +lvl.dataset.qlevel } }); return true; }
-  const a = t.closest('[data-qa]');
-  if (a) {
-    const o = quiz.q.options.find((x) => String(x.id) === a.dataset.qa);
-    if (o) answerQuiz(o.id);
-    return true;
-  }
-  if (t.closest('#qreplay')) { playQuestion(); return true; }
-  if (t.closest('#qnext')) { newQuestion(); return true; }
-  if (t.closest('#qmic')) { micOn() ? micOff() : micStart(); return true; }
-  if (t.closest('#qreset')) {
-    if (resetArmed > Date.now()) { delete quizStats[statsKey()]; saveQuiz(); resetArmed = 0; }
-    else { resetArmed = Date.now() + 3000; setTimeout(renderQuiz, 3100); }
-    renderQuiz();
-    return true;
-  }
-  return false;
-}
-
-/** Keys while practising: 1–9/0 answer, R replays, Space = next (or replay). */
-function quizKey(e) {
-  if (!quiz.q || e.target.closest?.('input, select')) return false;
-  if (/^[0-9]$/.test(e.key)) {
-    const i = e.key === '0' ? 9 : +e.key - 1;
-    const o = quiz.q.options[i];
-    if (o) answerQuiz(o.id);
-    return true;
-  }
-  if (e.key === 'r' || e.key === 'R') { playQuestion(); return true; }
-  if (e.code === 'Space') { quiz.answered !== null ? newQuestion() : playQuestion(); return true; }
-  return false;
-}
-
-/** Reading drill with the tuner on: playing the right note answers it. */
-function quizHear() {
-  if (!state.practice || quiz.q?.drill !== 'read' || quiz.answered !== null) return;
-  if (heard && heard.midi === quiz.q.target && performance.now() - heard.since > 300) answerQuiz(quiz.q.answer);
-  else {
-    const span = $('hquiz')?.querySelector('.qheard');
-    if (span) span.innerHTML = heard ? `🎤 You’re playing <b>${esc(writtenName(heard.midi))}</b>` : '🎤 Play the note on your sax…';
-  }
-}
-
 // ------------------------------------------------------------ microphone
 
 let micError = null; // why the mic could not start, shown in the tuner box
@@ -2349,7 +2380,11 @@ let tunerHtml = '';
 
 const IN_TUNE = 15; // cents
 
-const currentInst = () => INSTRUMENTS.find((i) => i.id === state.instrument) ?? INSTRUMENTS[1];
+const currentInst = () => instrumentById(hornInstId());
+/** "alto sax", "alto G ocarina": only the first letter lowered, and not a
+ *  key letter ("D whistle", "C trumpet"). */
+const lowName = (inst) => (/^[A-G]{1,2}[♭♯]?(\s|$)/.test(inst.name) ? inst.name : inst.name[0].toLowerCase() + inst.name.slice(1));
+const instWord = () => ({ brass: lowName(currentInst()), whistle: 'whistle', kalimba: 'kalimba', harmonica: 'harmonica', flute: lowName(currentInst()), clarinet: lowName(currentInst()), trombone: 'trombone' }[currentInst().family] ?? currentInst().family);
 const shownShift = () => (state.pitch === 'written' ? currentInst().shift : 0);
 
 async function micStart() {
@@ -2358,7 +2393,8 @@ async function micStart() {
   try {
     // Search a little beyond the instrument's sounding range.
     await startMic({
-      minHz: freqOf(SAX_RANGE.low - inst.shift - 2), maxHz: freqOf(SAX_RANGE.high - inst.shift + 3), onFrame: onMicFrame,
+      minHz: freqOf(fam(inst).range.low - inst.shift - 2), maxHz: freqOf(fam(inst).range.high - inst.shift + 3), onFrame: onMicFrame,
+      size: fam(inst).range.low - inst.shift < 33 ? 4096 : 2048, // tubas go below 47 Hz
     });
   } catch (e) {
     micError = e?.name === 'NotAllowedError' ? 'Microphone access was blocked. Allow it for Chordfinder to use the tuner.'
@@ -2385,7 +2421,6 @@ function onMicFrame(stable) {
     if (stable && !exercise) showFinger(stable.midi + shownShift());
   }
   countAlong(); // once per note, including one already sounding when the loop starts
-  quizHear();
   if (exercise) stepExercise();
   renderTuner();
 }
@@ -2419,10 +2454,9 @@ function countAlong() {
 /** One octave of the scale, up and down, as on the scale staff. */
 function exerciseTargets() {
   const h = hornModel();
-  const bass = state.pitch === 'concert' && ['tenor', 'bari'].includes(h.inst.id);
-  const mid = bass ? 50 : 71, top = h.cells.at(-1).midi;
-  const t = h.cells.filter((c) => c.tonic && c.midi + 12 <= top).sort((a, b) => Math.abs(a.midi + 6 - mid) - Math.abs(b.midi + 6 - mid))[0];
-  const up = h.cells.filter((c) => c.inScale && c.midi >= t.midi && c.midi <= t.midi + 12);
+  const bass = bassStaff(h.inst);
+  const { lo } = octaveWindow(h, bass ? 50 : 71);
+  const up = h.cells.filter((c) => c.inScale && c.midi >= lo && c.midi <= lo + 12);
   return [...up, ...up.slice(0, -1).reverse()];
 }
 
@@ -2488,7 +2522,7 @@ function renderTuner(force = false) {
       html += `<div class="tnote">${esc(label(m) || '—')}</div>
         <div class="tneedle"><span class="tzone"></span><span class="tmark ${tone}" style="left:${pos}%"></span></div>
         <div class="tcents ${tone}">${Math.abs(c) <= 5 ? 'in tune' : `${c > 0 ? '+' : ''}${c}¢ ${c > 0 ? 'sharp' : 'flat'}`}</div>
-        <div class="tsub">${state.pitch === 'written' ? 'written' : 'concert'}${cell ? ` · ${state.pitch === 'written' ? 'sounds' : 'written'} ${esc(nm(cell.other))}${cell.other.octave}` : ' · outside the sax range'}</div>`;
+        <div class="tsub">${state.pitch === 'written' ? 'written' : 'concert'}${cell ? ` · ${state.pitch === 'written' ? 'sounds' : 'written'} ${esc(nm(cell.other))}${cell.other.octave}` : ` · outside the ${instWord()} range`}</div>`;
       if (alongPlaying && chord && cell) {
         const rel = relation(m), sym = chordSymbol(h.layer, state.names);
         html += `<div class="tfit ${rel}">${rel === 'tone' ? `${fnName[cell.fn]} of ${esc(sym)}` : rel === 'scale' ? `fits ${esc(sym)}` : `outside ${esc(sym)}`}</div>`;
@@ -2533,20 +2567,21 @@ function update(patch = {}) {
   if ('styleId' in patch && patch.styleId !== state.styleId) patch = { ...styleDefaults(patch.styleId), ...patch };
   const keyChanged = ['rootPc', 'modeId', 'modifier', 'styleId'].some((k) => k in patch && patch[k] !== state[k]);
   // Each view's tuner has its own range and handler: switch it off when that changes.
-  const micReset = ['view', 'fretInst', 'gPractice'].some((k) => k in patch && patch[k] !== state[k]);
+  const micReset = ['view', 'fretInst'].some((k) => k in patch && patch[k] !== state[k]);
   Object.assign(state, patch);
+  if (state.view !== 'chords') state.lastInst = viewInst(); // the instrument button returns here
   if (keyChanged) { state.selected = 0; shiftOpen = null; hornFocus = null; gFocus = null; }
   if ('gVoice' in patch || 'gPos' in patch) gAlt = {};
-  resetPiano({ key: keyChanged, voicing: ['pVoicing', 'pExt', 'pAltered', 'pReharm', 'selected'].some((k) => k in patch) });
+  resetPiano({ key: keyChanged, voicing: ['pVoicing', 'pMallet', 'pInst', 'pExt', 'pAltered', 'pReharm', 'selected'].some((k) => k in patch) });
   // A displayed MIDI number means something else in another pitch or key.
-  if (['rootPc', 'modeId', 'instrument', 'pitch'].some((k) => k in patch)) fingerMidi = null;
+  if (['rootPc', 'modeId', 'instrument', 'ocInstrument', 'ocModel', 'recInstrument', 'recModel', 'brInstrument', 'whInstrument', 'flInstrument', 'clInstrument', 'tbInstrument', 'vcInstrument', 'kaInstrument', 'hmInstrument', 'pitch', 'view'].some((k) => k in patch)) fingerMidi = null;
   // The exercise's notes belong to one key, scale and pitch.
-  if (exercise && ['rootPc', 'modeId', 'instrument', 'pitch', 'hornScale', 'view'].some((k) => k in patch && patch[k] !== state[k])) {
+  if (exercise && ['rootPc', 'modeId', 'instrument', 'ocInstrument', 'ocModel', 'recInstrument', 'recModel', 'brInstrument', 'whInstrument', 'flInstrument', 'clInstrument', 'tbInstrument', 'vcInstrument', 'kaInstrument', 'hmInstrument', 'pitch', 'hornScale', 'view'].some((k) => k in patch && patch[k] !== state[k])) {
     if (exercise.ownsMic) { stopMic(); heard = null; }
     exercise = null;
   }
   if (micReset && micOn()) { stopMic(); heard = null; gHeard = null; }
-  if (patch.instrument && patch.instrument !== state.instrument && micOn()) queueMicrotask(micStart); // new pitch range
+  if (['instrument', 'ocInstrument', 'ocModel', 'recInstrument', 'brInstrument', 'whInstrument', 'flInstrument', 'clInstrument', 'tbInstrument', 'vcInstrument', 'kaInstrument', 'hmInstrument'].some((k) => patch[k] && patch[k] !== state[k]) && micOn()) queueMicrotask(micStart); // new pitch range
   save();
   const s = suggest(state);
   const tree = buildTree(s.templates);
@@ -2565,7 +2600,9 @@ function update(patch = {}) {
   renderGraph();
   renderDetail();
   document.body.dataset.view = state.view;
-  if (state.view === 'sax') renderHorn();
+  setLead({ ocarina: 'ocarina', recorder: 'recorder', whistle: 'recorder', flute: 'ocarina', clarinet: 'clarinet', brass: 'brass', trombone: 'brass', voice: 'ocarina', harmonica: 'clarinet' }[state.view] ?? 'synth');
+  document.body.classList.toggle('hornview', isHornView()); // the wind views share one layout
+  if (isHornView()) renderHorn();
   if (state.view === 'guitar') renderGuitar();
   if (state.view === 'piano') renderPianoView();
 }
@@ -2594,22 +2631,10 @@ function branchForRightClick(target) {
 }
 
 document.addEventListener('keydown', (e) => {
-  if (state.view === 'guitar' && state.gPractice && !e.ctrlKey && !e.altKey && !e.metaKey && !e.target.closest?.('input, select')) {
-    if (/^[0-9]$/.test(e.key) && gQuiz?.q.drill === 'name') {
-      const o = gQuiz.q.options[e.key === '0' ? 9 : +e.key - 1];
-      if (o) { e.preventDefault(); answerFret(o.id); }
-      return;
-    }
-    if (e.code === 'Space') { e.preventDefault(); if (gQuiz?.answered !== null) nextFretQ(); return; }
-  }
   if (state.view === 'piano') { if (pianoKey(e)) e.preventDefault(); return; }
-  if (state.view === 'sax' && state.practice && !e.ctrlKey && !e.altKey && !e.metaKey && quizKey(e)) {
-    e.preventDefault();
-    return;
-  }
   if (e.code === 'Space' && !e.target.closest('input, select')) {
     e.preventDefault();
-    if (state.view === 'sax') linePlaying || alongPlaying ? stopHorn() : playAlongNow();
+    if (isHornView()) linePlaying || alongPlaying ? stopHorn() : playAlongNow();
     else if (state.view === 'guitar') gPlaying || gAlong ? stopGuitar() : playGuitarAlong();
     else playing ? halt() : playBranch(selectedBranch(), playhead);
   }

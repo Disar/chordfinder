@@ -5,6 +5,7 @@
 
 import { mod, modeById, spellKey, accidentalFor, noteName, QUALITIES } from './theory.js';
 import { spelledScale, chordLayer, octaveOf } from './horn.js';
+import { stradella, bassMidi, chordMidis } from './accordion.js';
 
 // ---------------------------------------------------------------- keyboard
 
@@ -15,6 +16,15 @@ export const PIANO_SIZES = [
   { id: 88, name: '88 keys', lo: 21, hi: 108 },
 ];
 export const pianoSize = (id) => PIANO_SIZES.find((s) => s.id === +id) ?? PIANO_SIZES[0];
+
+/** Mallet keyboards in the piano view: range (sounding MIDI; the
+ *  vibraphone's standard 3 octaves F3–F6, the common 4⅓-octave marimba
+ *  A2–C7) and General MIDI program. Played with four mallets: 1–2 in the
+ *  left hand, 3–4 in the right, numbered from the left (Stevens). */
+export const MALLETS = {
+  vibes: { id: 'vibes', name: 'Vibraphone', lo: 53, hi: 89, gm: 11 },
+  marimba: { id: 'marimba', name: 'Marimba', lo: 45, hi: 96, gm: 12 },
+};
 const BLACK = new Set([1, 3, 6, 8, 10]);
 export const isBlack = (midi) => BLACK.has(mod(midi, 12));
 
@@ -277,7 +287,20 @@ export const VOICINGS = [
   { id: 'quartal', name: 'Quartal', tip: 'Stacked perfect 4ths from the chord-scale (So What / McCoy Tyner sound) over the root' },
   { id: 'ust', name: 'Upper structure', tip: 'Left-hand shell (1-3-7) with a triad on top that adds the tensions' },
 ];
-export const voicingById = (id) => VOICINGS.find((v) => v.id === id) ?? VOICINGS[0];
+/** Four-mallet voicings: two notes per hand, each hand a 2nd to an octave,
+ *  the hands not crossing (mallet 2 below mallet 3). */
+export const MALLET_VOICINGS = [
+  { id: 'm-close', name: 'Close', tip: 'Four notes in close position, two per hand: 3rd, 7th and colours, the root left out of 4-note chords (a bass plays it)' },
+  { id: 'm-open', name: 'Open', tip: 'Close voicing with the second note from the top dropped an octave (drop 2): wider, each hand still within an octave' },
+];
+/** Accordion: the Stradella left hand with the chord on the right. */
+export const ACC_VOICINGS = [
+  { id: 'acc', name: 'Stradella bass', tip: 'Left hand: a bass button and a chord button (120-bass; 7th and dim buttons leave out the 5th); right hand: the chord in close position' },
+];
+export const voicingById = (id) => [...VOICINGS, ...MALLET_VOICINGS, ...ACC_VOICINGS].find((v) => v.id === id) ?? VOICINGS[0];
+export const isMalletVoicing = (type) => type.startsWith('m-');
+/** Widest interval one hand's two mallets can hold comfortably: an octave. */
+export const MALLET_SPAN = 12;
 /** Voicings that imply colours: the chord gets at least this much extension. */
 const MIN_EXT = { rootless: '9', quartal: '7', ust: '7', drop2: '7', drop3: '7', spread: '7', shell: '7' };
 export const effectiveExt = (type, ext) => (EXT_RANK[MIN_EXT[type]] > (EXT_RANK[ext] ?? 0) ? MIN_EXT[type] : ext);
@@ -297,8 +320,53 @@ const prio = (t) => { const i = PRIORITY.indexOf(t.deg); return i < 0 ? 99 : i; 
 const pick = (tones, n) => [...tones].sort((a, b) => prio(a) - prio(b)).slice(0, n).sort((a, b) => a.semis - b.semis);
 const find = (tones, ...degs) => { for (const d of degs) { const t = tones.find((x) => x.deg === d); if (t) return t; } return null; };
 
+/** Four-mallet voicings of a coloured chord: the four most important tones
+ *  (a triad doubles its root), every inversion in close or drop-2 position,
+ *  the low two in the left hand. */
+function malletVoicings(cc, type) {
+  const T = cc.tones, root = T.find((t) => t.deg === 1) ?? T[0];
+  let four = T.length >= 4 ? pick(T.filter((t) => t.deg !== 1 || T.length < 5), 4) : [...T, root];
+  if (T.length === 4 && !four.includes(root)) four = pick(T, 4);
+  const out = [];
+  for (const r of rotations(four.length === 4 ? four : [...four, ...four].slice(0, 4))) {
+    for (const from of [55, 62, 69]) {
+      let m = stackUp(r, from);
+      if (new Set(m).size < 4) m = m.map((x, i) => x + (i && m[i] === m[i - 1] ? 12 : 0));
+      if (type === 'm-open') { m = [...m]; m[2] -= 12; }
+      const ord = r.map((t, i) => [t, m[i]]).sort((a, b) => a[1] - b[1]);
+      const ms = ord.map(([, x]) => x);
+      const hand = (a, b) => b - a >= 2 && b - a <= MALLET_SPAN; // a 2nd to an octave per hand
+      if (!hand(ms[0], ms[1]) || !hand(ms[2], ms[3]) || ms[1] >= ms[2]) continue;
+      out.push({ type, form: `${ord[0][0].label} at the bottom`, notes: ord.map(([t, x], i) => note(t, x, i < 2 ? 'L' : 'R')) });
+    }
+  }
+  const seen = new Set();
+  return out.filter((v) => { const k = v.notes.map((n) => n.midi).join(','); return !seen.has(k) && seen.add(k); });
+}
+
+/** Accordion voicings: bass button (hand 'B') + chord button (hand 'L',
+ *  reeds F♯3–F4) and the chord in close position in the right hand, every
+ *  inversion. `buttons` = accordion.js `stradella()`. */
+function accordionVoicings(cc) {
+  const T = cc.tones, root = T.find((t) => t.deg === 1) ?? T[0];
+  const buttons = stradella([root, ...T.filter((t) => t !== root)]);
+  const toneOf = (pc) => T.find((t) => t.pc === pc) ?? cc.scale.find((t) => t.pc === pc) ?? { ...root, pc, label: '' };
+  const left = [note(root, bassMidi(root.pc), 'B', true),
+    ...(buttons.chord ? chordMidis(buttons.chord.row, buttons.chord.col).map((m) => note(toneOf(m % 12), m, 'L')) : [])];
+  let upper = T.length > 4 ? pick(T, 4) : T;
+  return rotations(upper).map((r) => {
+    const m = stackUp(r, 60);
+    return { type: 'acc', form: `${r[0].label} at the bottom`, buttons, notes: [...left, ...r.map((t, i) => note(t, m[i], 'R'))].sort((a, b) => a.midi - b.midi) };
+  });
+}
+
+/** Mallet numbers 1–4 from the left (low to high). */
+export const malletNumbers = (v) => new Map(v.notes.map((n, i) => [n.midi, i + 1]));
+
 /** Candidate voicings of a coloured chord (see colorChord) in one style. */
 export function voicingsFor(cc, type) {
+  if (isMalletVoicing(type)) return malletVoicings(cc, type);
+  if (type === 'acc') return accordionVoicings(cc);
   const T = cc.tones, root = T.find((t) => t.deg === 1) ?? { ...T[0], deg: 1, label: 'R' };
   const bassMidi = above(root.pc, BASS_LO);
   const bass = note(root, bassMidi, 'L', true);
@@ -462,16 +530,21 @@ export function motion(u, v) {
   const near = (x, ys) => Math.min(...ys.map((y) => Math.abs(x - y)));
   return (b.reduce((s, x) => s + near(x, a), 0) + a.reduce((s, y) => s + near(y, b), 0)) / 2 + 0.5 * Math.abs(top(v) - top(u));
 }
-const TARGET = { close: 64, shell: 50, rootless: 57, drop2: 68, drop3: 66, spread: 62, quartal: 62, ust: 62 };
+const TARGET = { close: 64, shell: 50, rootless: 57, drop2: 68, drop3: 66, spread: 62, quartal: 62, ust: 62, 'm-close': 67, 'm-open': 64, acc: 67 };
 
 const vlCache = new Map();
 /** Voicings for a progression of coloured chords, chosen together (dynamic
  *  programming) so the hands move as little as possible and stay near the
  *  style's register. Returns { alts: [[voicing…] low to high], picks }. */
-export function voiceLead(ccs, type) {
+export function voiceLead(ccs, type, range = null) {
   const alts = ccs.map((cc) => {
-    const k = `${type}:${cc.name}:${cc.tones.map((t) => t.pc).join('.')}`;
-    if (!vlCache.has(k)) vlCache.set(k, voicingsFor(cc, type).sort((a, b) => centre(a) - centre(b)));
+    const k = `${type}:${cc.name}:${cc.tones.map((t) => t.pc).join('.')}:${range ? `${range.lo}-${range.hi}` : ''}`;
+    if (!vlCache.has(k)) {
+      const all = voicingsFor(cc, type).sort((a, b) => centre(a) - centre(b));
+      // On a smaller instrument (vibraphone), only voicings that fit its bars.
+      const fit = range ? all.filter((v) => v.notes.every((n) => n.midi >= range.lo && n.midi <= range.hi)) : all;
+      vlCache.set(k, fit.length ? fit : all);
+    }
     return vlCache.get(k);
   });
   const target = TARGET[type] ?? 62;

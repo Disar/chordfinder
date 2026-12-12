@@ -6,18 +6,101 @@
 // a piano plays. The app's root picker is always concert pitch.
 
 import { LETTERS, MODES, QUALITIES, mod, accidentalFor, noteName, spellKey, modeById } from './theory.js';
+import { ocModel } from './ocarina.js';
+import { recFamily } from './recorder.js';
+import { BRASS_FAMILY, bass4Family } from './brass.js';
+import { WH_FAMILY } from './whistle.js';
+import { fluteFamily } from './flute.js';
+import { CL_FAMILY } from './clarinet.js';
+import { tromboneFamily } from './trombone.js';
+import { voiceFamily } from './voice.js';
+import { KAL_FAMILY } from './kalimba.js';
+import { HARP_FAMILY } from './harmonica.js';
 
 const NATURAL = [0, 2, 4, 5, 7, 9, 11];
 
 /** shift: semitones the written note sits ABOVE the sounding note.
  *  letters: the same interval in letter steps (keeps spelling correct). */
+/*  sounds: how it sounds against the written note (for the title line).
+ *  gm: General MIDI program for exported melodies. bassConcert: concert
+ *  pitch is shown in bass clef. family: 'sax' | 'ocarina' | 'recorder' (range, registers,
+ *  fingering chart). */
 export const INSTRUMENTS = [
-  { id: 'soprano', name: 'Soprano sax', key: 'B♭', shift: 2, letters: 1, interval: 'a major 2nd' },
-  { id: 'alto', name: 'Alto sax', key: 'E♭', shift: 9, letters: 5, interval: 'a major 6th' },
-  { id: 'tenor', name: 'Tenor sax', key: 'B♭', shift: 14, letters: 8, interval: 'an octave and a major 2nd' },
-  { id: 'bari', name: 'Baritone sax', key: 'E♭', shift: 21, letters: 12, interval: 'an octave and a major 6th' },
+  { id: 'soprano', family: 'sax', name: 'Soprano sax', key: 'B♭', shift: 2, letters: 1, interval: 'a major 2nd', gm: 64 },
+  { id: 'alto', family: 'sax', name: 'Alto sax', key: 'E♭', shift: 9, letters: 5, interval: 'a major 6th', gm: 65 },
+  { id: 'tenor', family: 'sax', name: 'Tenor sax', key: 'B♭', shift: 14, letters: 8, interval: 'an octave and a major 2nd', gm: 66, bassConcert: true },
+  { id: 'bari', family: 'sax', name: 'Baritone sax', key: 'E♭', shift: 21, letters: 12, interval: 'an octave and a major 6th', gm: 67, bassConcert: true },
+  // 12-hole ocarinas share one fingering chart; "written" = the fingered
+  // note, as on an Alto C (which sounds as written).
+  { id: 'oc-soprano', family: 'ocarina', name: 'Soprano C ocarina', key: 'C', shift: -12, letters: -7, sounds: 'an octave higher than written', gm: 79 },
+  { id: 'oc-alto', family: 'ocarina', name: 'Alto C ocarina', key: 'C', shift: 0, letters: 0, sounds: 'as written', gm: 79 },
+  { id: 'oc-altog', family: 'ocarina', name: 'Alto G ocarina', key: 'G', shift: 5, letters: 3, interval: 'a perfect 4th', gm: 79 },
+  { id: 'oc-altof', family: 'ocarina', name: 'Alto F ocarina', key: 'F', shift: 7, letters: 4, interval: 'a perfect 5th', gm: 79 },
+  { id: 'oc-tenor', family: 'ocarina', name: 'Tenor C ocarina', key: 'C', shift: 12, letters: 7, interval: 'an octave', gm: 79 },
+  { id: 'oc-bass', family: 'ocarina', name: 'Bass C ocarina', key: 'C', shift: 24, letters: 14, interval: 'two octaves', gm: 79, bassConcert: true },
+  // Recorders read at pitch (soprano an octave down); `fing` = how far the
+  // fingering chart sits above a C recorder's (F recorders: a 4th).
+  { id: 'rec-soprano', family: 'recorder', name: 'Soprano recorder', key: 'C', shift: -12, letters: -7, sounds: 'an octave higher than written', gm: 74 },
+  { id: 'rec-alto', family: 'recorder', name: 'Alto recorder', key: 'F', shift: 0, letters: 0, sounds: 'as written', fing: 5, gm: 74 },
+  { id: 'rec-tenor', family: 'recorder', name: 'Tenor recorder', key: 'C', shift: 0, letters: 0, sounds: 'as written', gm: 74 },
+  // Valve brass in treble clef: one written chart (brass.js). GM 56 =
+  // trumpet, 58 = tuba (nearest to a euphonium), 60 = French horn.
+  { id: 'tpt', family: 'brass', name: 'Trumpet', key: 'B♭', shift: 2, letters: 1, interval: 'a major 2nd', gm: 56 },
+  { id: 'tpt-c', family: 'brass', name: 'C trumpet', key: 'C', shift: 0, letters: 0, sounds: 'as written', gm: 56 },
+  { id: 'cornet', family: 'brass', name: 'Cornet', key: 'B♭', shift: 2, letters: 1, interval: 'a major 2nd', gm: 56 },
+  { id: 'flugel', family: 'brass', name: 'Flugelhorn', key: 'B♭', shift: 2, letters: 1, interval: 'a major 2nd', gm: 56 },
+  { id: 'althorn', family: 'brass', name: 'Alto horn', key: 'E♭', shift: 9, letters: 5, interval: 'a major 6th', gm: 60 },
+  // Flutes: one Boehm chart (flute.js); `low` = lowest written note.
+  { id: 'flute', family: 'flute', name: 'Flute', key: 'C', shift: 0, letters: 0, sounds: 'as written', gm: 73 },
+  { id: 'piccolo', family: 'flute', name: 'Piccolo', key: 'C', shift: -12, letters: -7, sounds: 'an octave higher than written', low: 62, gm: 72 },
+  { id: 'altflute', family: 'flute', name: 'Alto flute', key: 'G', shift: 5, letters: 3, interval: 'a perfect 4th', gm: 73 },
+  // Clarinets: one Boehm chart (clarinet.js), written in treble clef.
+  { id: 'cl-bb', family: 'clarinet', name: 'Clarinet', key: 'B♭', shift: 2, letters: 1, interval: 'a major 2nd', gm: 71 },
+  { id: 'cl-a', family: 'clarinet', name: 'A clarinet', key: 'A', shift: 3, letters: 2, interval: 'a minor 3rd', gm: 71 },
+  { id: 'cl-eb', family: 'clarinet', name: 'E♭ clarinet', key: 'E♭', shift: -3, letters: -2, sounds: 'a minor 3rd higher than written', gm: 71 },
+  { id: 'cl-bass', family: 'clarinet', name: 'Bass clarinet', key: 'B♭', shift: 14, letters: 8, interval: 'an octave and a major 2nd', gm: 71, bassConcert: true },
+  // Trombone (trombone.js, slide positions by concert pitch): bass clef at
+  // pitch, or the B♭ treble-clef part of Dutch fanfares (like the baritone).
+  { id: 'tbn', family: 'trombone', name: 'Trombone', key: 'C', shift: 0, letters: 0, sounds: 'as written (bass clef)', gm: 57, bassClef: true },
+  { id: 'tbn-tc', family: 'trombone', name: 'Trombone (treble clef)', key: 'B♭', shift: 14, letters: 8, interval: 'an octave and a major 2nd', gm: 57, bassConcert: true },
+  // Tin whistles: written as fingered on a D whistle (C whistles often read
+  // D-whistle music), soprano whistles an octave below the sound.
+  // Voice (voice.js): no fingerings. Tenor reads treble clef an octave up;
+  // baritone and bass read bass clef. GM 53 = Voice Oohs.
+  // 17-key kalimba in C (kalimba.js): sounds as written, diatonic. GM 108.
+  // Diatonic harmonica (harmonica.js): tab and written notes as on a C harp;
+  // other keys sound transposed. GM 22.
+  { id: 'harp-c', family: 'harmonica', name: 'Harmonica in C', key: 'C', shift: 0, letters: 0, sounds: 'as written', gm: 22 },
+  { id: 'harp-g', family: 'harmonica', name: 'Harmonica in G', key: 'G', shift: 5, letters: 3, interval: 'a perfect 4th', gm: 22 },
+  { id: 'harp-a', family: 'harmonica', name: 'Harmonica in A', key: 'A', shift: 3, letters: 2, interval: 'a minor 3rd', gm: 22 },
+  { id: 'harp-bb', family: 'harmonica', name: 'Harmonica in B♭', key: 'B♭', shift: 2, letters: 1, interval: 'a major 2nd', gm: 22 },
+  { id: 'harp-d', family: 'harmonica', name: 'Harmonica in D', key: 'D', shift: -2, letters: -1, sounds: 'a major 2nd higher than written', gm: 22 },
+  { id: 'harp-f', family: 'harmonica', name: 'Harmonica in F', key: 'F', shift: -5, letters: -3, sounds: 'a perfect 4th higher than written', gm: 22 },
+  { id: 'kalimba', family: 'kalimba', name: '17-key kalimba', key: 'C', shift: 0, letters: 0, sounds: 'as written', gm: 108 },
+  { id: 'vc-soprano', family: 'voice', voice: 'soprano', name: 'Soprano', key: 'C', shift: 0, letters: 0, sounds: 'as written', gm: 53 },
+  { id: 'vc-mezzo', family: 'voice', voice: 'mezzo', name: 'Mezzo-soprano', key: 'C', shift: 0, letters: 0, sounds: 'as written', gm: 53 },
+  { id: 'vc-alto', family: 'voice', voice: 'alto', name: 'Alto', key: 'C', shift: 0, letters: 0, sounds: 'as written', gm: 53 },
+  { id: 'vc-tenor', family: 'voice', voice: 'tenor', name: 'Tenor', key: 'C', shift: 12, letters: 7, interval: 'an octave', gm: 53, bassConcert: true },
+  { id: 'vc-baritone', family: 'voice', voice: 'baritone', name: 'Baritone', key: 'C', shift: 0, letters: 0, sounds: 'as written (bass clef)', gm: 53, bassClef: true },
+  { id: 'vc-bass', family: 'voice', voice: 'bass', name: 'Bass', key: 'C', shift: 0, letters: 0, sounds: 'as written (bass clef)', gm: 53, bassClef: true },
+  { id: 'wh-d', family: 'whistle', name: 'D whistle', key: 'D', shift: -12, letters: -7, sounds: 'an octave higher than written', gm: 78 },
+  { id: 'wh-c', family: 'whistle', name: 'C whistle', key: 'C', shift: -10, letters: -6, sounds: 'a minor 7th higher than written (read as a D whistle)', gm: 78 },
+  { id: 'wh-lowd', family: 'whistle', name: 'Low D whistle', key: 'D', shift: 0, letters: 0, sounds: 'as written', gm: 78 },
+  { id: 'baritone', family: 'brass', name: 'Baritone / euphonium (treble clef)', key: 'B♭', shift: 14, letters: 8, interval: 'an octave and a major 2nd', gm: 58, bassConcert: true },
+  // 4 valves, bass clef at concert pitch (brass.js bass4…): `drop` = half
+  // steps below the euphonium's fingerings.
+  { id: 'euph', family: 'brass', name: 'Euphonium (bass clef)', key: 'B♭', shift: 0, letters: 0, sounds: 'as written (bass clef)', gm: 58, bassClef: true, valves4: true, drop: 0 },
+  { id: 'tuba-eb', family: 'brass', name: 'E♭ tuba', key: 'E♭', shift: 0, letters: 0, sounds: 'as written (bass clef)', gm: 58, bassClef: true, valves4: true, drop: 7 },
+  // French horn (brass.js horn…): written in F; the double horn's thumb valve
+  // switches to the B♭ side.
+  { id: 'horn-f', family: 'brass', name: 'Horn in F', key: 'F', shift: 7, letters: 4, interval: 'a perfect 5th', gm: 60, horn: 'single' },
+  { id: 'horn', family: 'brass', name: 'Double horn (F/B♭)', key: 'F', shift: 7, letters: 4, interval: 'a perfect 5th', gm: 60, horn: 'double' },
+  { id: 'tuba-bb', family: 'brass', name: 'BB♭ tuba', key: 'B♭', shift: 0, letters: 0, sounds: 'as written (bass clef)', gm: 58, bassClef: true, valves4: true, drop: 12 },
 ];
 export const instrumentById = (id) => INSTRUMENTS.find((i) => i.id === id) ?? INSTRUMENTS[1];
+export const instrumentsOf = (family) => INSTRUMENTS.filter((i) => i.family === family);
+/** "sounds a major 6th lower than written", "sounds as written" … */
+export const soundsLine = (inst) => `sounds ${inst.sounds ?? `${inst.interval} lower than written`}`;
 
 /** Every sax shares one written range: low B♭3 to high F♯6 (no altissimo). */
 export const SAX_RANGE = { low: 58, high: 90 };
@@ -29,7 +112,28 @@ export const REGISTERS = [
   { id: 'mid', name: 'Middle', tip: 'Middle register: octave key, from middle D', from: 74 },
   { id: 'high', name: 'High', tip: 'High register: palm keys, from high D', from: 86 },
 ];
-export const registerOf = (written) => [...REGISTERS].reverse().find((r) => written >= r.from).id;
+
+export const FAMILIES = {
+  sax: { range: SAX_RANGE, registers: REGISTERS, line: [60, 76, 68], tonicFrom: 62, fingerAt: 67 },
+};
+/** Range, registers etc. of an instrument; `model` = ocarina model id. */
+export function familyOf(inst, model = null) {
+  if (inst.family === 'recorder') return recFamily(inst.fing ?? 0);
+  if (inst.family === 'brass') return inst.valves4 ? bass4Family(inst.drop) : BRASS_FAMILY;
+  if (inst.family === 'whistle') return WH_FAMILY;
+  if (inst.family === 'flute') return fluteFamily(inst.low);
+  if (inst.family === 'clarinet') return CL_FAMILY;
+  if (inst.family === 'trombone') return tromboneFamily(inst.shift ?? 0);
+  if (inst.family === 'voice') return voiceFamily(inst.voice, inst.shift);
+  if (inst.family === 'kalimba') return KAL_FAMILY;
+  if (inst.family === 'harmonica') return HARP_FAMILY;
+  if (inst.family !== 'ocarina') return FAMILIES.sax;
+  const m = ocModel(model);
+  return { range: m.range, registers: m.registers, line: m.line, tonicFrom: m.range.low, fingerAt: m.fingerAt };
+}
+/** `inst`: an instrument, or a family id (sax, ocarina). */
+export const registerOf = (written, inst = 'sax', model = null) =>
+  [...familyOf(typeof inst === 'string' ? { family: inst } : inst, model).registers].reverse().find((r) => written >= r.from).id;
 
 /** Scales other than the current mode. iv: [semitones, letter step, alt
  *  letter step?]; with an alternative the spelling with fewer accidentals
@@ -134,11 +238,13 @@ export const chordSymbol = (layer, style) =>
 
 /** A smooth line through each chord's guide tones (3rd or 7th, whichever is
  *  nearest the previous note), kept in the middle of the horn: written
- *  C4–E5, starting on the first chord's 3rd near A♭4. Returns one note per
+ *  C4–E5 on sax (C5–E6 on ocarina), starting on the first chord's 3rd
+ *  near A♭4 (A♭5). Returns one note per
  *  chord, in displayed pitch (`midi`) and sounding pitch (`sound`). */
-export function guideLine(layers, inst, pitch = 'written') {
+export function guideLine(layers, inst, pitch = 'written', model = null) {
   const shown = pitch === 'written' ? inst.shift : 0;
-  const lo = 60 - inst.shift + shown, hi = 76 - inst.shift + shown, mid = 68 - inst.shift + shown;
+  const [wl, wh, wm] = familyOf(inst, model).line;
+  const lo = wl - inst.shift + shown, hi = wh - inst.shift + shown, mid = wm - inst.shift + shown;
   const place = (pc) => lo + mod(pc - lo, 12);
   let prev = null;
   return layers.map((l, i) => {
@@ -160,8 +266,9 @@ export function guideLine(layers, inst, pitch = 'written') {
 
 /** Everything the sax view shows for one instrument, key and scale.
  *  pitch: 'written' | 'concert' — which pitch the cells are labelled in.
- *  chord: a concert chord from theory.js to show instead of the scale. */
-export function hornView({ instrumentId, pitch = 'written', rootPc, modeId, scaleId = 'mode', chord = null }) {
+ *  chord: a concert chord from theory.js to show instead of the scale.
+ *  model: the ocarina model (ocarina.js), which sets the range. */
+export function hornView({ instrumentId, model = null, pitch = 'written', rootPc, modeId, scaleId = 'mode', chord = null }) {
   const inst = instrumentById(instrumentId), mode = modeById(modeId);
   const written = pitch === 'written';
   const shown = written ? inst.shift : 0, other = written ? 0 : inst.shift;
@@ -178,7 +285,8 @@ export function hornView({ instrumentId, pitch = 'written', rootPc, modeId, scal
     disp = spelledScale(mod(rootPc + shown, 12), mode, scaleId);
     alt = spelledScale(mod(rootPc + other, 12), mode, scaleId);
   }
-  const low = SAX_RANGE.low - inst.shift + shown, high = SAX_RANGE.high - inst.shift + shown;
+  const range = familyOf(inst, model).range;
+  const low = range.low - inst.shift + shown, high = range.high - inst.shift + shown;
   const cells = [];
   for (let m = low; m <= high; m++) {
     const i = disp.notes.findIndex((n) => n.pc === mod(m, 12));
@@ -188,7 +296,7 @@ export function hornView({ instrumentId, pitch = 'written', rootPc, modeId, scal
     cells.push({
       midi: m, sound: m - shown, pc: mod(m, 12), letter: n.letter, acc: n.acc, octave: octaveOf(m, n.acc),
       inScale: i >= 0, index: i, tonic: i === 0, blue: !!n.blue, fn: n.fn ?? null, guide: !!n.guide,
-      register: registerOf(m - shown + inst.shift),
+      register: registerOf(m - shown + inst.shift, inst, model),
       other: { letter: o.letter, acc: o.acc, octave: octaveOf(om, o.acc) },
     });
   }

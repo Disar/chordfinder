@@ -1,6 +1,6 @@
 // Piano view (DOM). Keyboard with scales and fingerings, voicings with
 // voice leading, extensions, reharmonisation, comping, grand staff, MIDI
-// keyboard / computer-key input with chord recognition, and practice drills.
+// keyboard / computer-key input with chord recognition.
 // app.js passes its shared helpers in `initPiano(ctx)`.
 
 import { SPELLINGS, noteName, mod, MODES } from './theory.js';
@@ -8,14 +8,14 @@ import { SCALES, formatNote, solfa, degreeLabel, octaveOf } from './horn.js';
 import { keySignature, layoutGrand } from './staff.js';
 import { playNote, playNotes, playLine, playAlong, stop } from './audio.js';
 import { notesToMidi, midiFileName } from './midi.js';
-import { record, accuracy, ready, emptyStats } from './quiz.js';
 import {
   PIANO_SIZES, pianoSize, isBlack, keyboardView, scaleRun, EXTENSIONS, VOICINGS, voicingById, effectiveExt,
   colorChord, voicingsFor, voiceLead, voicingFingers, handSpan, identifyChord, readInKey,
+  MALLETS, MALLET_VOICINGS, malletNumbers, ACC_VOICINGS,
 } from './piano.js';
+import { ACCORDION, COLUMNS, ROWS, MARKED } from './accordion.js';
 import { REHARMS, reharmonize, reharmBeats } from './reharm.js';
 import { COMPS, compById, styleComp, compProgression, compNotes } from './comp.js';
-import { PIANO_DRILLS, pianoDrillById, makePianoQuestion, playedRight, answerPcs, QUALITY_NAMES } from './pianoquiz.js';
 
 export const GM_PIANO = 0;
 
@@ -23,10 +23,8 @@ let C = null; // ctx from app.js
 let pFocus = null; // null = the scale, else an index into the progression's items
 let pAlt = {}; // voicings picked with ◀ ▶, by `${index}:${chord name}`
 let pOptsOpen = false, pPlaying = false, pAlong = false;
-const held = new Set(); // notes held on the MIDI keyboard / computer keys / clicked in practice
+const held = new Set(); // notes held on the MIDI keyboard / computer keys
 let midiAccess = null, midiErr = null;
-let pQuiz = null; // { q, answered: null | true | false, shown }
-let pResetArmed = 0;
 
 const S = () => C.state;
 const $ = (id) => document.getElementById(id);
@@ -39,7 +37,7 @@ export function initPiano(ctx) {
 
 export const pianoBusy = () => pPlaying || pAlong;
 export function resetPiano({ key = false, voicing = false } = {}) {
-  if (key) { pFocus = null; pQuiz = null; }
+  if (key) pFocus = null;
   if (key || voicing) pAlt = {};
 }
 
@@ -48,7 +46,15 @@ export function resetPiano({ key = false, voicing = false } = {}) {
 const currentComp = () => (S().comp === 'auto' ? styleComp(S().styleId) : compById(S().comp));
 export { currentComp as pianoComp };
 
-const extOf = () => effectiveExt(S().pVoicing, S().pExt);
+/** Vibraphone / marimba (null on piano): range, name, GM program. */
+const mallet = () => MALLETS[S().pInst] ?? null;
+/** The voicing style in use: four-mallet voicings on mallet instruments. */
+const accordion = () => S().pInst === 'accordion';
+/** The keyboard instrument other than the piano: range, name, GM program. */
+const keysInst = () => (accordion() ? ACCORDION : mallet());
+const vType = () => (accordion() ? 'acc' : mallet() ? S().pMallet ?? 'm-close' : S().pVoicing);
+const instName = () => keysInst()?.name ?? 'Piano';
+const extOf = (type = vType()) => effectiveExt(type, S().pExt);
 
 /** The selected progression on the piano: reharmonised items, each chord
  *  coloured (extensions) and voiced; voicings voice-led, ◀ ▶ picks win. */
@@ -57,7 +63,7 @@ function pianoProgression() {
   const { key, mode, tonic } = model.s;
   const items = reharmonize([tonic, ...b.chords], { key, mode, on: S().pReharm ?? [] });
   const ccs = items.map((it) => colorChord(it.chord, key, { ext: extOf(), altered: S().pAltered }));
-  const vl = voiceLead(ccs, S().pVoicing);
+  const vl = voiceLead(ccs, vType(), mallet());  // accordion: the right hand fits the 41 keys at 60+
   const pick = ccs.map((cc, i) => Math.min(vl.alts[i].length - 1, pAlt[`${i}:${cc.name}`] ?? vl.picks[i]));
   const voicings = pick.map((p, i) => vl.alts[i][p]);
   return { b, key, mode, items, ccs, alts: vl.alts, pick, voicings, beats: reharmBeats(items, S().bars) };
@@ -66,7 +72,7 @@ function pianoProgression() {
 /** Voice-led piano voicings for any chords (the play panel's Piano toggle). */
 export function panelVoicings(chords) {
   const key = C.model().s.key;
-  const ccs = chords.map((c) => colorChord(c, key, { ext: extOf(), altered: S().pAltered }));
+  const ccs = chords.map((c) => colorChord(c, key, { ext: extOf(S().pVoicing), altered: S().pAltered }));
   const vl = voiceLead(ccs, S().pVoicing);
   return { ccs, voicings: vl.picks.map((p, i) => vl.alts[i][p]) };
 }
@@ -91,6 +97,38 @@ function keyLabel(n, v, cc) {
   if (L === 'fingers') return nm(n);
   if (L === 'solfa') return solfa(n, v.keyTonic, { minor: v.mode.tonic !== 'I', la: S().minorDo === 'la' });
   return nm(n);
+}
+
+// ------------------------------------------------------------ accordion bass
+
+const colName = (i) => nm(COLUMNS[i]);
+const ROW_WORD = { M: '', m: 'm', 7: '7', d: '°' };
+/** "C bass (4) + Em chord (3) · right hand: D". */
+function buttonText(b) {
+  const parts = [`${colName(b.bass)} bass (4)`];
+  if (b.chord) parts.push(`${colName(b.chord.col)}${ROW_WORD[b.chord.row]} chord (3)`);
+  return parts.join(' + ') + (b.rest.length ? ` · right hand: ${b.rest.map(pcName).join(' ')}` : '');
+}
+
+/** The 120-bass buttons, rows slanted as on the instrument; the chord's
+ *  buttons lit, else the bass buttons of the scale notes. */
+function stradellaSvg(b, v) {
+  const D = 25, R = 10, SL = 7, x0 = 70, y0 = 14;
+  const W = x0 + COLUMNS.length * D + ROWS.length * SL + 8, H = y0 + ROWS.length * D;
+  const scale = new Set(v.notes.map((n) => n.pc));
+  const on = (r, c) => b && ((r === 'b' && c === b.bass) || (b.chord && r === b.chord.row && c === b.chord.col));
+  const out = [];
+  ROWS.forEach((row, ri) => {
+    const y = y0 + ri * D;
+    out.push(`<text class="srow" x="${x0 - 12}" y="${y}">${esc(row.name)}</text>`);
+    for (const c of COLUMNS) {
+      const x = x0 + c.i * D + ri * SL;
+      const lit = on(row.id, c.i), dot = !b && row.id === 'b' && scale.has(c.pc);
+      const label = row.id === 'cb' ? '' : row.id === 'b' ? nm(c) : ROW_WORD[row.id] || 'M';
+      out.push(`<g class="sbtn${lit ? ' on' : ''}${dot ? ' scale' : ''}${MARKED.includes(c.i) && row.id === 'b' ? ' mark' : ''}"><circle cx="${x}" cy="${y}" r="${R}"/>${row.id === 'b' || lit ? `<text x="${x}" y="${y}">${esc(label)}</text>` : ''}</g>`);
+    }
+  });
+  return `<svg class="stradella" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Accordion bass buttons">${out.join('')}</svg>`;
 }
 
 // ------------------------------------------------------------ keyboard SVG
@@ -217,7 +255,7 @@ function staves(v, p, focusCc, focusV) {
 
 export function renderPiano() {
   const st = S(), model = C.model();
-  const size = pianoSize(st.pianoSize);
+  const size = keysInst() ?? pianoSize(st.pianoSize);
   const p = pianoProgression();
   if (pFocus !== null && pFocus >= p.items.length) pFocus = null;
   const cc = pFocus === null ? null : p.ccs[pFocus];
@@ -226,32 +264,30 @@ export function renderPiano() {
   const keyName = `${nm(v.key)} ${C.modeLabel(v.mode)}`;
   const solo = v.scale && v.scale.id !== 'mode';
   if (cc) {
-    $('keyTitle').textContent = `Piano — ${chordLabel(cc)} in ${keyName}`;
+    $('keyTitle').textContent = `${instName()} — ${chordLabel(cc)} in ${keyName}`;
     $('keyFeel').textContent = `Chord tones: ${cc.tones.map((t) => `${nm(t)} (${t.label})`).join(' ')}`
       + ` · avoid: ${cc.scale.filter((t) => t.avoid).map((t) => `${nm(t)} (${t.label})`).join(' ') || 'none'}`;
   } else {
-    $('keyTitle').textContent = solo ? `Piano — ${nm(v.tonic)} ${v.scale.name.toLowerCase()}` : `Piano — ${keyName}`;
+    $('keyTitle').textContent = solo ? `${instName()} — ${nm(v.tonic)} ${v.scale.name.toLowerCase()}` : `${instName()} — ${keyName}`;
     $('keyFeel').textContent = `${solo ? `Key: ${nm(v.key)} ${v.mode.name}. ` : ''}Notes: ${v.notes.map(nm).join(' ')}`;
   }
   $('keyFeel').title = $('keyFeel').textContent;
 
   const sizeOpts = PIANO_SIZES.map((s) => `<option value="${s.id}"${s.id === size.id ? ' selected' : ''}>${esc(s.name)}</option>`).join('');
   $('pbar').innerHTML = `
-    ${C.seg('pPractice', [[false, 'Explore'], [true, 'Practice', 'Play, hear and read chords']])}
-    <select id="psize" class="select" aria-label="Keyboard size">${sizeOpts}</select>
+    ${keysInst() ? '' : `<select id="psize" class="select" aria-label="Keyboard size">${sizeOpts}</select>`}
     <button class="hoptbtn${st.pKeys ? ' open' : ''}" id="pkeysbtn" title="Play notes with the computer keyboard: A W S E D F T G Y H U J K O L P ; (Z / X: octave down / up)">⌨ Keys</button>
     <button class="hoptbtn${midiAccess ? ' open' : ''}" id="pmidibtn" title="${esc(midiErr ?? (midiAccess ? `MIDI input: ${midiInputs() || 'no device connected'}` : 'Listen to a MIDI keyboard'))}">🎹 MIDI${midiAccess ? ' on' : ''}</button>
     <div class="hoptwrap">
       <button class="hoptbtn${pOptsOpen ? ' open' : ''}" id="poptbtn" aria-expanded="${pOptsOpen}">Options ▾</button>
       <div class="hopts"${pOptsOpen ? '' : ' hidden'}>
-        <div class="hfield"><span>Labels</span>${C.seg('pLabels', [['names', 'Names'], ['degrees', '1 2 ♭3', 'Scale degrees; chord functions (R 3 ♭7 9 …) when a chord is shown'], ['solfa', 'Do Re Mi', 'Movable do: Do is the key’s tonic'], ['fingers', 'Fingers', 'Scale fingering on the keys']])}</div>
+        <div class="hfield"><span>Labels</span>${C.seg('pLabels', [['names', 'Names'], ['degrees', '1 2 ♭3', 'Scale degrees; chord functions (R 3 ♭7 9 …) when a chord is shown'], ['solfa', 'Do Re Mi', 'Movable do: Do is the key’s tonic'], ...(mallet() ? [] : [['fingers', 'Fingers', 'Scale fingering on the keys']])])}</div>
         <div class="hfield"><span>Note names</span>${C.seg('names', [['letters', 'C D E'], ['dutch', 'Cis Bes', 'Dutch: Cis, Bes, Es, As'], ['fixed', 'Do Re Mi', 'Fixed do: Do is always C']])}</div>
         ${st.pLabels === 'solfa' ? `<div class="hfield"><span>Minor keys</span>${C.seg('minorDo', [['do', 'Do-based', 'Minor tonic is Do (♭3 = Me)'], ['la', 'La-based', 'Minor tonic is La']])}</div>` : ''}
         <div class="hfield"><span>Input</span>${C.seg('pEcho', [[true, 'Hear it', 'Sound the notes you play (for controllers without their own sound)'], [false, 'Silent', 'Your instrument makes the sound']])}</div>
       </div>
     </div>`;
-  $('psize').onchange = (e) => C.update({ pianoSize: +e.target.value });
-  if (st.pPractice) return renderPianoQuiz(v, size);
+  if ($('psize')) $('psize').onchange = (e) => C.update({ pianoSize: +e.target.value });
 
   const b = p.b;
   const branches = model.tree.branches.map((x) => `<option value="${x.id}"${x.id === b.id ? ' selected' : ''}>${esc(x.mood)} — ${esc(x.name)}</option>`).join('');
@@ -275,8 +311,8 @@ export function renderPiano() {
   // Keyboard marks: the voicing (focused chord) or the scale with its fingering.
   const marks = new Map(), dots = new Map();
   if (cc) {
-    const fing = voicingFingers(vc);
-    for (const n of vc.notes) marks.set(n.midi, { cls: n.hand === 'R' ? 'vR' : n.bass ? 'vB' : 'vL', finger: fing.get(n.midi), label: st.pLabels === 'degrees' ? n.label : nm(n) });
+    const fing = mallet() ? malletNumbers(vc) : voicingFingers(vc);
+    for (const n of vc.notes) if (!accordion() || n.hand === 'R') marks.set(n.midi, { cls: n.hand === 'R' ? 'vR' : n.bass ? 'vB' : 'vL', finger: fing.get(n.midi), label: st.pLabels === 'degrees' ? n.label : nm(n) });
     for (const k of v.keys) {
       if (marks.has(k.midi)) continue;
       const t = cc.tones.find((x) => x.pc === k.pc), s = cc.scale.find((x) => x.pc === k.pc);
@@ -284,7 +320,7 @@ export function renderPiano() {
       else if (s) dots.set(k.midi, { cls: s.avoid ? 'avoid' : 'pass', label: st.pLabels === 'degrees' ? s.label : nm(s) });
     }
   } else {
-    const run = st.pLabels === 'fingers' ? scaleRun(v, st.pOct) : [];
+    const run = st.pLabels === 'fingers' && !mallet() ? scaleRun(v, st.pOct) : [];
     const fingers = new Map();
     for (const s of run) {
       if (st.pHands !== 'lh') fingers.set(s.rh, s.rf);
@@ -299,23 +335,23 @@ export function renderPiano() {
   let card;
   if (cc) {
     const n = p.alts[pFocus].length, at = p.pick[pFocus];
-    const span = Math.max(handSpan(vc, 'L'), handSpan(vc, 'R'));
-    const fing = voicingFingers(vc);
+    const span = mallet() ? 0 : Math.max(handSpan(vc, 'L'), handSpan(vc, 'R'));
+    const fing = mallet() ? malletNumbers(vc) : voicingFingers(vc);
     const hand = (h) => vc.notes.filter((x) => (h === 'R' ? x.hand === 'R' : x.hand !== 'R'))
       .map((x) => `${nm(x)}<sub>${x.label}</sub>${fing.get(x.midi) ? `<i>${fing.get(x.midi)}</i>` : ''}`).join(' ');
     card = `<div class="gcard pcard">
       <b class="gname">${esc(chordLabel(cc))}</b>
       <small class="pform">${esc(voicingById(vc.type).name)}${vc.form ? ` · ${esc(vc.form)}` : ''}</small>
       <div class="galt"><button data-palt="-1" title="Lower voicing"${at === 0 ? ' disabled' : ''}>◀</button><span>${at + 1} / ${n}</span><button data-palt="1" title="Higher voicing"${at === n - 1 ? ' disabled' : ''}>▶</button></div>
-      <div class="phand"><span>RH</span> ${hand('R') || '—'}</div>
-      <div class="phand"><span>LH</span> ${hand('L') || '—'}</div>
+      <div class="phand"><span>${mallet() ? 'R 3·4' : 'RH'}</span> ${hand('R') || '—'}</div>
+      <div class="phand"><span>${mallet() ? 'L 1·2' : 'LH'}</span> ${accordion() ? esc(buttonText(vc.buttons)) : hand('L') || '—'}</div>
       ${span > 14 ? '<small class="pwarn" title="More than a 9th in one hand">wide: roll it</small>' : ''}
       <button class="mic" id="pstrike" title="Play this voicing">▶ Hear it</button>
     </div>`;
   } else card = '<div class="gcard pcard"><p class="ghint">Pick a chord to see its voicing, fingering and chord-scale</p></div>';
 
   const legend = cc
-    ? `<span><i class="sw vR"></i>right hand</span><span><i class="sw vL"></i>left hand</span><span><i class="sw vB"></i>bass</span>
+    ? `<span><i class="sw vR"></i>right hand</span><span><i class="sw vL"></i>left hand</span>${mallet() ? '<span>numbers = mallets 1–4</span>' : '<span><i class="sw vB"></i>bass</span>'}
        <span><svg width="16" height="16"><circle cx="8" cy="8" r="7" class="k-tone"/></svg>other chord tone</span>
        <span><svg width="16" height="16"><circle cx="8" cy="8" r="6" class="k-pass"/></svg>scale tension</span>
        <span><svg width="16" height="16"><circle cx="8" cy="8" r="6" class="k-avoid"/></svg>avoid note</span>`
@@ -336,10 +372,10 @@ export function renderPiano() {
       <label class="tempo">Tempo <input id="pbpm" type="range" min="50" max="180" value="${st.bpm}"> <span id="pbpmv">${st.bpm}</span></label>
     </div>
     <div class="hplay">
-      <label class="gpat">Voicing <select id="pvoicing" class="select" aria-label="Voicing">${VOICINGS.map((x) => `<option value="${x.id}"${x.id === st.pVoicing ? ' selected' : ''} title="${esc(x.tip)}">${esc(x.name)}</option>`).join('')}</select></label>
+      <label class="gpat">${mallet() ? '4 mallets' : 'Voicing'} <select id="pvoicing" class="select" aria-label="Voicing"${accordion() ? ' disabled' : ''}>${(accordion() ? ACC_VOICINGS : mallet() ? MALLET_VOICINGS : VOICINGS).map((x) => `<option value="${x.id}"${x.id === vType() ? ' selected' : ''} title="${esc(x.tip)}">${esc(x.name)}</option>`).join('')}</select></label>
       <div class="hfield inline"><span>Colour</span>${C.seg('pExt', EXTENSIONS.map((x) => [x.id, x.name, x.tip]))}</div>
       <button class="gtog${st.pAltered ? ' on' : ''}" id="paltered" title="Dominant 7th chords use the altered scale: ♭9 (9ths), ♯9 ♭13 — 7alt (11 · 13)">Altered dominants</button>
-      <span class="gpattip">${esc(voicingById(st.pVoicing).tip)}${extOf() !== st.pExt ? ` (adds ${EXTENSIONS.find((x) => x.id === extOf()).name.toLowerCase()})` : ''}</span>
+      <span class="gpattip">${esc(voicingById(vType()).tip)}${extOf() !== st.pExt ? ` (adds ${EXTENSIONS.find((x) => x.id === extOf()).name.toLowerCase()})` : ''}</span>
     </div>
     <div class="hplay">
       <span class="chiplabel" title="Jazz reharmonisation of the progression">Reharm</span>${reharmChips}
@@ -351,10 +387,11 @@ export function renderPiano() {
     <div class="gkey">${legend}<span class="hint">Click a key to hear it · ⌨ Keys or 🎹 MIDI: play and see what you hold</span></div>
     <div class="keybox">
       <div class="pheld" id="pheld">${heldHtml()}</div>
+      ${accordion() ? stradellaSvg(vc?.buttons ?? null, v) : ''}
       ${keyboardSvg({ lo: size.lo, hi: size.hi, marks, dots })}
     </div>`;
   $('pbpm').oninput = (e) => { st.bpm = +e.target.value; $('pbpmv').textContent = st.bpm; C.save(); };
-  $('pvoicing').onchange = (e) => C.update({ pVoicing: e.target.value });
+  $('pvoicing').onchange = (e) => C.update(mallet() ? { pMallet: e.target.value } : { pVoicing: e.target.value });
   $('pcomp').onchange = (e) => C.update({ comp: e.target.value });
   C.wireMidiDrag($('pmidi'), () => progressionMidi(pianoProgression()));
   $('pbranch').onchange = (e) => {
@@ -394,11 +431,7 @@ function heldHtml() {
 function refreshHeld() {
   document.querySelectorAll('#pview .pk').forEach((r) => r.classList.toggle('held', held.has(+r.closest('.pkey').dataset.m)));
   const el = $('pheld');
-  if (el && !S().pPractice) el.innerHTML = heldHtml();
-  if (S().pPractice && pQuiz?.q.drill === 'play' && pQuiz.answered === null) {
-    if (playedRight(pQuiz.q, [...held])) answerQuiz(true);
-    else renderHeldQuiz();
-  }
+  if (el) el.innerHTML = heldHtml();
 }
 
 // ------------------------------------------------------------ MIDI out (drag)
@@ -409,11 +442,11 @@ function progressionMidi(p) {
   const starts = p.beats.map((_, i) => p.beats.slice(0, i).reduce((a, b) => a + b, 0));
   const model = C.model();
   const name = midiFileName(`${model.s.key.name} ${MODES.find((m) => m.id === S().modeId).name}`, p.b.name,
-    `${voicingById(S().pVoicing).name} ${pat.name} piano`);
+    `${voicingById(vType()).name} ${pat.name} ${instName().toLowerCase()}`);
   return {
     name,
     bytes: notesToMidi(compNotes(events), {
-      bpm: S().bpm, program: GM_PIANO, name: name.replace(/\.mid$/, ''),
+      bpm: S().bpm, program: keysInst()?.gm ?? GM_PIANO, name: name.replace(/\.mid$/, ''),
       markers: p.ccs.map((cc, i) => ({ at: starts[i], text: cc.name })),
     }),
   };
@@ -530,133 +563,8 @@ export function pianoKey(e, down = true) {
     }
   }
   if (!down) return false;
-  if (st.pPractice) {
-    if (/^[0-9]$/.test(e.key) && pQuiz?.q.options && pQuiz.answered === null) {
-      const o = pQuiz.q.options[e.key === '0' ? 9 : +e.key - 1];
-      if (o) answerQuiz(o.id === pQuiz.q.answer, o.id);
-      return true;
-    }
-    if (e.code === 'KeyR' && !st.pKeys) { quizSound(); return true; }
-    if (e.code === 'Space') { pQuiz?.answered !== null ? nextQuiz() : quizSound(); return true; }
-    return false;
-  }
   if (e.code === 'Space') { pianoBusy() ? stopPiano() : playPianoAlong(); return true; }
   return false;
-}
-
-// ------------------------------------------------------------ practice
-
-const pLevel = () => S().pLevels?.[S().pDrill] ?? 0;
-const statsKey = () => `p${S().pDrill}:${pLevel()}`;
-const quizName = (q) => pcName(q.rootPc) + q.sfx;
-
-function nextQuiz() {
-  const st = S();
-  const model = C.model();
-  const q = makePianoQuestion({ drill: st.pDrill, level: pLevel(), key: model.s.key, mode: model.s.mode, prev: pQuiz?.q ?? null });
-  pQuiz = { q, answered: null, pick: null, shown: false, level: pLevel() };
-  held.clear();
-  renderPiano();
-  quizSound();
-}
-
-function quizSound() {
-  const q = pQuiz?.q;
-  if (!q) return;
-  if (q.drill === 'quality' || q.drill === 'inversion') playNotes(q.midis, 1.8);
-  if (q.drill === 'read' && pQuiz.answered !== null) playNotes(q.midis, 1.6);
-}
-
-function answerQuiz(right, pick = null) {
-  if (!pQuiz || pQuiz.answered !== null) return;
-  pQuiz.answered = right;
-  pQuiz.pick = pick;
-  const stats = C.quizStats();
-  stats[statsKey()] = record(stats[statsKey()] ?? emptyStats(), right);
-  C.saveQuiz();
-  if (pQuiz.q.drill === 'play' && right) playNotes([...held], 1.2);
-  if (pQuiz.q.drill === 'read') playNotes(pQuiz.q.midis, 1.6);
-  renderPiano();
-}
-
-function renderHeldQuiz() {
-  const el = $('pqheld');
-  if (el) el.innerHTML = held.size ? `Holding: <b>${esc([...held].sort((a, b) => a - b).map(pcName).join(' '))}</b>` : 'Holding: —';
-}
-
-function renderPianoQuiz(v, size) {
-  const st = S();
-  const d = pianoDrillById(st.pDrill);
-  if (!pQuiz || pQuiz.q.drill !== d.id || pQuiz.level !== pLevel()) {
-    pQuiz = null;
-    const model = C.model();
-    pQuiz = { q: makePianoQuestion({ drill: d.id, level: pLevel(), key: model.s.key, mode: model.s.mode }), answered: null, pick: null, shown: false, level: pLevel() };
-  }
-  pQuiz.level = pLevel();
-  const q = pQuiz.q, stats = C.quizStats()[statsKey()] ?? emptyStats();
-  const acc = accuracy(stats);
-  const marks = new Map(), dots = new Map();
-  if (q.drill === 'read') for (const m of q.midis) marks.set(m, { cls: 'vR' });
-  if ((q.drill === 'play' && (pQuiz.shown || pQuiz.answered === false))) {
-    const pcs = answerPcs(q);
-    for (let m = size.lo; m <= size.hi; m++) if (pcs.includes(mod(m, 12)) && m >= 48 && m < 72) dots.set(m, { cls: mod(m, 12) === q.rootPc ? 'tonic' : 'tone', label: pcName(m) });
-  }
-  if ((q.drill === 'quality' || q.drill === 'inversion') && pQuiz.answered !== null) for (const m of q.midis) marks.set(m, { cls: 'vR', label: pcName(m) });
-
-  let prompt, body = '';
-  if (q.drill === 'play') {
-    const name = q.key ? `${q.roman} in ${C.model().s.key.name}` : quizName(q);
-    prompt = `Play <b>${esc(name)}</b>${q.rootless ? ' <span class="qsub">(the root may be left out)</span>' : ''}`;
-    body = `<div class="qmic" id="pqheld"></div>
-      <div class="qplay">${pQuiz.answered === null
-        ? `<button class="mic" id="pqcheck" title="Mark it wrong and show the chord">Show me</button>`
-        : ''}${!st.pKeys && !midiAccess ? '<span class="hint">Click keys to toggle them, or turn on ⌨ Keys / 🎹 MIDI above</span>' : ''}</div>`;
-  } else if (q.drill === 'read') {
-    prompt = 'Which chord is lit on the keys?';
-    body = `<div class="qopts">${q.options.map((o, i) => `<button class="qopt${optCls(o.id)}" data-pq="${esc(o.id)}"><kbd>${(i + 1) % 10}</kbd>${esc(pcName(q.rootPc) + o.sfx)}</button>`).join('')}</div>`;
-  } else {
-    prompt = q.drill === 'quality' ? 'Which kind of chord is this?' : 'Which inversion is this?';
-    body = `<div class="qplay"><button class="play" id="pqplay">▶ Play again <kbd>R</kbd></button></div>
-      <div class="qopts">${q.options.map((o, i) => `<button class="qopt${optCls(o.id)}" data-pq="${esc(String(o.id))}"><kbd>${(i + 1) % 10}</kbd>${esc(o.label)}${o.sub ? `<small>${esc(o.sub)}</small>` : ''}</button>`).join('')}</div>`;
-  }
-  const feed = pQuiz.answered === null ? ''
-    : `<div class="qfeed ${pQuiz.answered ? 'ok' : 'bad'}">${pQuiz.answered ? '✓ Right' : '✗ Not quite'}: ${esc(feedText(q))}
-       <button class="play" id="pqnext">Next <kbd>Space</kbd></button></div>`;
-  $('pview').innerHTML = `
-    <div class="quiz">
-      <div class="qhead">
-        ${C.seg('pDrill', PIANO_DRILLS.map((x) => [x.id, x.name, x.blurb]))}
-        <div class="seg qlevels" id="pqlevels">${d.levels.map((l, i) => `<button data-plv="${i}" class="${i === pLevel() ? 'on' : ''}">${esc(l.name)}</button>`).join('')}</div>
-      </div>
-      <p class="qblurb">${esc(d.blurb)}</p>
-      <div class="qscore"><span>Streak <b>${stats.streak}</b></span><span>Best <b>${stats.best}</b></span>
-        <span>Last ${stats.recent.length}: <b>${acc === null ? '—' : `${acc}%`}</b></span>
-        ${ready(stats) && pLevel() < d.levels.length - 1 ? '<span class="qready">Ready for the next level</span>' : ''}
-        <button class="link" id="pqreset">${pResetArmed > Date.now() ? 'Click again to reset' : 'Reset score'}</button></div>
-      <div class="qcard">
-        <div class="qprompt">${prompt}</div>
-        ${body}${feed}
-      </div>
-    </div>
-    <div class="keybox">${keyboardSvg({ lo: size.lo, hi: size.hi, marks, dots })}</div>`;
-  renderHeldQuiz();
-  scrollKeys();
-}
-
-function optCls(id) {
-  if (!pQuiz || pQuiz.answered === null) return '';
-  const q = pQuiz.q;
-  if (String(id) === String(q.answer)) return ' right';
-  if (String(id) === String(pQuiz.pick)) return ' wrong';
-  return ' dim';
-}
-
-function feedText(q) {
-  if (q.drill === 'play') return q.key ? `${q.roman} is ${q.name}: ${q.notes.join(' ')}` : `${quizName(q)}: ${answerPcs(q).map(pcName).join(' ')}`;
-  if (q.drill === 'quality') return `${quizName(q)} (${QUALITY_NAMES[q.sfx] ?? q.sfx}): ${q.midis.map(pcName).join(' ')}`;
-  if (q.drill === 'inversion') return `${quizName(q)}, ${q.options[q.inv].label.toLowerCase()}: ${q.midis.map(pcName).join(' ')} (low to high)`;
-  const alt = identifyChord(q.midis).find((c) => !(c.rootPc === q.rootPc && c.sfx === q.sfx));
-  return `${quizName(q)}: ${q.midis.map(pcName).join(' ')}${alt && alt.cost < 1 ? ` — also reads as ${pcName(alt.rootPc)}${alt.sfx}` : ''}`;
 }
 
 // ------------------------------------------------------------ wiring
@@ -673,7 +581,6 @@ function wire() {
   });
   $('pview').onclick = (e) => {
     const st = S();
-    if (st.pPractice) return quizClick(e);
     if (C.segClick(e)) return;
     if (e.target.closest('#palong')) return pAlong ? stopPiano() : playPianoAlong();
     if (e.target.closest('#pplay')) return pPlaying ? stopPiano() : playPianoScale();
@@ -724,30 +631,4 @@ function wire() {
   };
   document.addEventListener('keyup', (e) => { if (S().view === 'piano') pianoKey(e, false); });
   addEventListener('blur', () => { if (keyHeld.size) { keyHeld.clear(); held.clear(); refreshHeld(); } });
-}
-
-function quizClick(e) {
-  const st = S();
-  if (C.segClick(e)) return; // a new drill gets a new question when it renders
-  const lv = e.target.closest('[data-plv]');
-  if (lv) { pQuiz = null; return C.update({ pLevels: { ...st.pLevels, [st.pDrill]: +lv.dataset.plv } }); }
-  if (e.target.closest('#pqreset')) {
-    if (pResetArmed > Date.now()) { delete C.quizStats()[statsKey()]; C.saveQuiz(); pResetArmed = 0; }
-    else pResetArmed = Date.now() + 3000;
-    return renderPiano();
-  }
-  if (e.target.closest('#pqnext')) return nextQuiz();
-  if (e.target.closest('#pqplay')) return quizSound();
-  if (e.target.closest('#pqcheck')) { pQuiz.shown = true; return answerQuiz(false); }
-  const o = e.target.closest('[data-pq]');
-  if (o && pQuiz.answered === null) {
-    const id = o.dataset.pq;
-    return answerQuiz(String(pQuiz.q.answer) === id, id);
-  }
-  const k = e.target.closest('.pkey');
-  if (k) {
-    const m = +k.dataset.m;
-    if (pQuiz?.q.drill === 'play' && pQuiz.answered === null) { held.has(m) ? noteOff(m) : noteOn(m); }
-    else playNote(m);
-  }
 }

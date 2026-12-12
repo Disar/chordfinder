@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MODES, MODIFIERS, STYLES, QUALITIES, mod, spellKey, buildChord, suggest } from '../ui/theory.js';
-import { TUNING, OPEN_SHAPES, voicing, shapeText, voicingMidi, FRETTED, FRETS, fretboardView, scaleRun, alternates, voiceLead, movement, scalePositions, shapeInPosition, positionTab, shapeTab, bassArpeggio, placeNote, WRITTEN } from '../ui/guitar.js';
+import { TUNING, OPEN_SHAPES, voicing, shapeText, voicingMidi, FRETTED, FRETS, fretboardView, scaleRun, alternates, voiceLead, movement, scalePositions, shapeInPosition, positionTab, shapeTab, bassArpeggio, placeNote, WRITTEN, nearestString } from '../ui/guitar.js';
 import { chordLayer, octaveOf } from '../ui/horn.js';
 import { layoutStaff } from '../ui/staff.js';
 import { SCALES } from '../ui/horn.js';
@@ -134,8 +134,8 @@ test('play-scale run stays on the neck for every key, scale and instrument', () 
     const run = scaleRun(v);
     assert.equal(mod(run[0], 12), pc);
     assert.equal(run[0], run[run.length - 1]);
-    assert.ok(run[0] >= inst.strings[0], `${inst.id} ${pc} low`);
-    assert.ok(Math.max(...run) <= inst.strings[inst.strings.length - 1] + FRETS, `${inst.id} ${pc} high`);
+    assert.ok(run[0] >= Math.min(...inst.strings), `${inst.id} ${pc} low`);
+    assert.ok(Math.max(...run) <= Math.max(...inst.strings) + FRETS, `${inst.id} ${pc} high`);
   }
 });
 
@@ -197,7 +197,8 @@ test('A minor pentatonic boxes are the standard five', () => {
 });
 
 test('positions walk the scale note by note on the neck', () => {
-  for (const inst of FRETTED) for (const mode of MODES) for (const sc of SCALES) for (let pc = 0; pc < 12; pc++) {
+  // Ukulele and mandolin use box positions instead: tests/ukulele.test.js, tests/mandolin.test.js.
+  for (const inst of FRETTED.filter((i) => !i.box)) for (const mode of MODES) for (const sc of SCALES) for (let pc = 0; pc < 12; pc++) {
     const ps = scalePositions({ instrumentId: inst.id, rootPc: pc, modeId: mode.id, scaleId: sc.id });
     const v = fretboardView({ instrumentId: inst.id, rootPc: pc, modeId: mode.id, scaleId: sc.id });
     const pcs = v.notes.map((n) => n.pc);
@@ -250,12 +251,12 @@ const writtenMidi = (n) => {
   return (n.octave + 1) * 12 + pcOf;
 };
 
-test('tab notes are spelled at written pitch (an octave above sounding)', () => {
+test('tab notes are spelled at written pitch (an octave above sounding; ukulele at pitch)', () => {
   for (const inst of FRETTED) for (const mode of MODES) for (const sc of SCALES) for (const pc of [0, 4, 6, 10]) {
     const v = fretboardView({ instrumentId: inst.id, rootPc: pc, modeId: mode.id, scaleId: sc.id });
     for (const pos of scalePositions({ instrumentId: inst.id, rootPc: pc, modeId: mode.id, scaleId: sc.id })) {
       for (const n of positionTab(v, pos)) {
-        assert.equal(writtenMidi(n), n.midi + WRITTEN, `${inst.id} ${mode.id} ${sc.id} ${pc}`);
+        assert.equal(writtenMidi(n), n.midi + inst.written, `${inst.id} ${mode.id} ${sc.id} ${pc}`);
         assert.equal(n.midi, inst.strings[n.string] + n.fret);
       }
     }
@@ -299,4 +300,12 @@ test('stacked chord notes share a column; a second shifts the upper head', () =>
   assert.equal(gN.x, c.x);
   assert.ok(next.col > c.col);
   assert.equal(octaveOf(60, 0), 4);
+});
+
+test('string tuner picks the nearest open string', () => {
+  const g = FRETTED[0].strings;
+  assert.deepEqual(nearestString(45, -12, g), { string: 1, open: 45, cents: -12 });
+  assert.deepEqual(nearestString(40, 30, g), { string: 0, open: 40, cents: 30 });
+  assert.equal(nearestString(57, 0, g).string, 3); // A3 is closest to the G string (G3)
+  assert.equal(nearestString(66, 0, g).string, 5);
 });

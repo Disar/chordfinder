@@ -51,6 +51,119 @@ function note(midi, when, dur, gain) {
   }
 }
 
+// Voice for single notes (scales, the guide-tone line): 'synth' or
+// 'ocarina', 'recorder', 'clarinet' or 'brass' (set by the app per view). Chords keep the synth.
+let leadVoice = 'synth', noise = null;
+export const setLead = (v) => { leadVoice = v; };
+
+/** One single note in the lead voice. */
+function lead(midi, when, dur, gain) {
+  if (leadVoice === 'brass') brass(midi, when, dur, gain);
+  else if (leadVoice === 'clarinet') clarinet(midi, when, dur, gain);
+  else if (leadVoice === 'ocarina' || leadVoice === 'recorder') ocarina(midi, when, dur, gain, leadVoice === 'recorder');
+  else note(midi, when, dur, gain);
+}
+
+/** Clarinet: a square wave (odd harmonics, the clarinet's hollow tone)
+ *  through a soft low-pass, with a gentle attack and no vibrato. */
+function clarinet(midi, when, dur, gain) {
+  const c = audio(), f = freq(midi);
+  const env = c.createGain(), lp = c.createBiquadFilter();
+  const g = gain * 0.7;
+  env.gain.setValueAtTime(0, when);
+  env.gain.linearRampToValueAtTime(g, when + 0.06);
+  env.gain.setValueAtTime(g, when + dur);
+  env.gain.exponentialRampToValueAtTime(0.0001, when + dur + 0.1);
+  lp.type = 'lowpass';
+  lp.frequency.value = Math.min(f * 4, 5000);
+  lp.Q.value = 0.7;
+  const o = c.createOscillator();
+  o.type = 'square';
+  o.frequency.value = f;
+  o.connect(lp).connect(env).connect(master);
+  o.start(when); o.stop(when + dur + 0.15); track(o);
+}
+
+/** Brass: a sawtooth through a low-pass filter that opens with the attack
+ *  (the "blat" of a lip buzz) and settles, with a little late vibrato. */
+function brass(midi, when, dur, gain) {
+  const c = audio(), f = freq(midi);
+  const env = c.createGain(), lp = c.createBiquadFilter();
+  const g = gain * 0.9;
+  env.gain.setValueAtTime(0, when);
+  env.gain.linearRampToValueAtTime(g, when + 0.04);
+  env.gain.linearRampToValueAtTime(g * 0.8, when + 0.15);
+  env.gain.setValueAtTime(g * 0.8, when + dur);
+  env.gain.exponentialRampToValueAtTime(0.0001, when + dur + 0.1);
+  lp.type = 'lowpass';
+  lp.Q.value = 1.5;
+  lp.frequency.setValueAtTime(f * 1.2, when);
+  lp.frequency.linearRampToValueAtTime(f * 6, when + 0.06);
+  lp.frequency.linearRampToValueAtTime(f * 3.5, when + 0.25);
+  const o = c.createOscillator();
+  o.type = 'sawtooth';
+  o.frequency.value = f;
+  const lfo = c.createOscillator(), depth = c.createGain();
+  lfo.frequency.value = 5;
+  depth.gain.setValueAtTime(0, when);
+  depth.gain.linearRampToValueAtTime(f * 0.003, when + Math.min(0.5, dur));
+  lfo.connect(depth).connect(o.frequency);
+  o.connect(lp).connect(env).connect(master);
+  for (const x of [o, lfo]) { x.start(when); x.stop(when + dur + 0.15); track(x); }
+}
+
+/** Ocarina: a near-pure sine with a soft breathy attack and a gentle
+ *  vibrato that comes in after the attack. Recorder: the same with more
+ *  2nd harmonic, a faint 3rd and less vibrato (a reedier, straighter tone). */
+function ocarina(midi, when, dur, gain, recorder = false) {
+  const c = audio();
+  const env = c.createGain();
+  const g = gain * 1.25;
+  env.gain.setValueAtTime(0, when);
+  env.gain.linearRampToValueAtTime(g, when + 0.05);
+  env.gain.setValueAtTime(g, when + dur);
+  env.gain.exponentialRampToValueAtTime(0.0001, when + dur + 0.12);
+  env.connect(master);
+  const o = c.createOscillator();
+  o.type = 'sine';
+  o.frequency.value = freq(midi);
+  const h = c.createOscillator(), hg = c.createGain(); // a touch of 2nd harmonic
+  h.type = 'sine';
+  h.frequency.value = freq(midi) * 2;
+  hg.gain.value = recorder ? 0.22 : 0.06;
+  const h3 = c.createOscillator(), h3g = c.createGain();
+  h3.type = 'sine';
+  h3.frequency.value = freq(midi) * 3;
+  h3g.gain.value = recorder ? 0.07 : 0;
+  const lfo = c.createOscillator(), depth = c.createGain();
+  lfo.frequency.value = 5.2;
+  depth.gain.setValueAtTime(0, when);
+  depth.gain.linearRampToValueAtTime(freq(midi) * (recorder ? 0.0015 : 0.004), when + Math.min(0.35, dur));
+  lfo.connect(depth).connect(o.frequency);
+  o.connect(env);
+  h.connect(hg).connect(env);
+  h3.connect(h3g).connect(env);
+  // Breath: band-passed noise, mostly in the attack.
+  if (!noise) {
+    noise = c.createBuffer(1, c.sampleRate, c.sampleRate);
+    const d = noise.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const n = c.createBufferSource(), bp = c.createBiquadFilter(), ng = c.createGain();
+  n.buffer = noise;
+  n.loop = true;
+  bp.type = 'bandpass';
+  bp.frequency.value = freq(midi) * 1.5;
+  bp.Q.value = 1.2;
+  ng.gain.setValueAtTime(0, when);
+  ng.gain.linearRampToValueAtTime(g * 0.5, when + 0.03);
+  ng.gain.exponentialRampToValueAtTime(g * 0.06, when + 0.2);
+  ng.gain.setValueAtTime(g * 0.06, when + dur);
+  ng.gain.exponentialRampToValueAtTime(0.0001, when + dur + 0.1);
+  n.connect(bp).connect(ng).connect(master);
+  for (const x of [o, h, h3, lfo, n]) { x.start(when); x.stop(when + dur + 0.2); track(x); }
+}
+
 /** Remembers a running oscillator for stop(), forgetting it once it ends
  *  (the play-along loop would otherwise collect them forever). */
 function track(o) {
@@ -98,16 +211,7 @@ export function playStrum(notes, dur = 1.6) {
 
 /** One single note (MIDI number), e.g. a note of a scale. */
 export function playNote(midi, dur = 0.7) {
-  note(midi, audio().currentTime + 0.01, dur, 0.18);
-}
-
-/** A chord, then a single note on top while the chord still rings. */
-export function playOver(chord, midi, delay = 0.9) {
-  stop();
-  const t = audio().currentTime + 0.05;
-  center = 62;
-  playChord(chord, t, delay + 1.4);
-  note(midi, t + delay, 1.4, 0.2);
+  lead(midi, audio().currentTime + 0.01, dur, 0.18);
 }
 
 /** Plays single notes in sequence, eighth notes at `bpm`; onStep(i) fires as
@@ -119,7 +223,7 @@ export function playLine(midis, bpm, onStep, onEnd) {
   const start = c.currentTime + 0.05;
   midis.forEach((m, i) => {
     // A step may be several notes (both hands of a piano scale).
-    for (const x of Array.isArray(m) ? m : [m]) note(x, start + i * step, step * 0.85, Array.isArray(m) ? 0.14 : 0.18);
+    for (const x of Array.isArray(m) ? m : [m]) (Array.isArray(m) ? note : lead)(x, start + i * step, step * 0.85, Array.isArray(m) ? 0.14 : 0.18);
     timers.push(setTimeout(() => onStep(i), (0.05 + i * step) * 1000));
   });
   timers.push(setTimeout(onEnd, (0.05 + midis.length * step) * 1000 + 300));
@@ -153,7 +257,7 @@ export function playAlong({ chords, beats, bpm, line = null, strums = null, rhyt
         if (strums) strum(strums[i], at, len * 0.92);
         else playChord(ch, at, len * 0.92);
       }
-      if (line) note(line[i], at, len * 0.95, 0.2);
+      if (line) lead(line[i], at, len * 0.95, 0.2);
       timers.push(setTimeout(() => onStep(i), ms(at)));
     });
     // After the chord changes, so onHit at the same moment comes second.

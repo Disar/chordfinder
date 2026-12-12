@@ -8,7 +8,6 @@ import {
 import { reharmonize, reharmBeats } from '../ui/reharm.js';
 import { COMPS, compBar, compProgression, compNotes, STYLE_COMP } from '../ui/comp.js';
 import { layoutGrand } from '../ui/staff.js';
-import { makePianoQuestion, playedRight, PIANO_DRILLS, closeChord, invert } from '../ui/pianoquiz.js';
 
 const ion = modeById('ionian');
 const fing = (pc, modeId, hand) => {
@@ -198,22 +197,4 @@ test('grand staff puts both hands in shared columns', () => {
   assert.ok(a.y < g.bass.lines[0] && b.y > g.treble.lines[4]);
   assert.equal(a.y, g.treble.yOf(5)); // C5: third space
   assert.equal(b.y, g.bass.yOf(3)); // C3: second space of the bass staff
-});
-
-test('piano drills: questions are well-formed and answerable', () => {
-  let seed = 7;
-  const rng = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  for (const d of PIANO_DRILLS) d.levels.forEach((_, level) => {
-    for (let i = 0; i < 30; i++) {
-      const q = makePianoQuestion({ drill: d.id, level, key: C, mode: ion, rng });
-      if (q.options) assert.ok(q.options.some((o) => String(o.id) === String(q.answer)), d.id);
-      if (q.drill === 'play') {
-        const notes = closeChord(q.rootPc, q.sfx, 48);
-        assert.ok(playedRight(q, notes), `${q.rootPc}${q.sfx}`);
-        assert.ok(playedRight(q, invert(notes, 1)), `${q.rootPc}${q.sfx} inv`);
-        const off = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((x) => notes[0] + x).find((m) => !playedRight(q, [...notes, m]) && !notes.some((n) => mod(n - m, 12) === 0));
-        assert.ok(off, 'some wrong note is caught');
-      }
-    }
-  });
 });

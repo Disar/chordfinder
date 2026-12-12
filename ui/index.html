@@ -120,11 +120,13 @@
 
   <main>
     <div class="topbar">
-      <div class="seg views" id="view">
-        <button data-view="chords">Chords</button>
-        <button data-view="sax">Sax</button>
-        <button data-view="guitar">Guitar</button>
-        <button data-view="piano">Piano</button>
+      <div class="viewwrap">
+        <div class="seg views" id="view">
+          <button data-view="chords">Chords</button>
+          <button id="instBtn" title="Your instrument">Sax</button>
+          <button id="instMore" class="instmore" aria-haspopup="true" aria-expanded="false" title="Pick an instrument">▾</button>
+        </div>
+        <div class="instmenu" id="instMenu" hidden></div>
       </div>
       <div class="title">
         <h2 id="keyTitle"></h2>
